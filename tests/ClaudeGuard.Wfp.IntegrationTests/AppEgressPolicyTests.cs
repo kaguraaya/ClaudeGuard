@@ -12,7 +12,7 @@ namespace ClaudeGuard.Wfp.IntegrationTests;
 /// </summary>
 public sealed class AppEgressPolicyTests : IDisposable
 {
-    private readonly WfpPolicyKeys _keys = WfpPolicyKeys.CreateRandom("ClaudeGuard test");
+    private readonly WfpPolicyKeys _keys = WfpPolicyKeys.Test;
     private readonly WfpEngine? _engine;
     private readonly string _probe = Environment2.ProbePath;
 
@@ -20,6 +20,9 @@ public sealed class AppEgressPolicyTests : IDisposable
     {
         Environment2.RequireWfp();
         _engine = WfpEngine.Open("ClaudeGuard integration tests", dynamic: false);
+
+        // Start from a clean slate even if an earlier run crashed mid-test.
+        AppEgressPolicy.RemoveAll(_engine, _keys);
         AppEgressPolicy.EnsureBaseObjects(_engine, _keys);
     }
 
@@ -81,12 +84,16 @@ public sealed class AppEgressPolicyTests : IDisposable
     }
 
     [Fact]
-    public void Block_StopsUdpSend()
+    public void Block_StopsUdp()
     {
+        using var echo = new UdpEchoServer(IPAddress.Loopback);
+        var before = Environment2.RunProbe("udp", "127.0.0.1", echo.Port.ToString(), "1500");
+        Assert.True(before.Ok, $"UDP control failed: {before.SocketError}");
+
         AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);
-        var r = Environment2.RunProbe("udp", "127.0.0.1", "9");
-        Environment2.Observe(nameof(Block_StopsUdpSend), "blockedUdpSend", r);
-        Assert.False(r.Ok);
+        var after = Environment2.RunProbe("udp", "127.0.0.1", echo.Port.ToString(), "1500");
+        Environment2.Observe(nameof(Block_StopsUdp), "blockedUdp", after);
+        Assert.False(after.Ok);
     }
 
     [Theory]
@@ -161,7 +168,7 @@ public sealed class AppEgressPolicyTests : IDisposable
         using var proxy = new EchoServer(IPAddress.Loopback);
         AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);
 
-        var dynamicEngine = WfpEngine.Open("ClaudeGuard integration tests (permits)", dynamic: true);
+        using var dynamicEngine = WfpEngine.Open("ClaudeGuard integration tests (permits)", dynamic: true);
         AppEgressPolicy.PermitLoopbackProxy(dynamicEngine, _keys, _probe, (ushort)proxy.EndPoint.Port);
 
         using var held = new HeldConnection(proxy.EndPoint);

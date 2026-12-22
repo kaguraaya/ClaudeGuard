@@ -197,6 +197,44 @@ internal sealed class PermitHolder : IDisposable
     }
 }
 
+/// <summary>Loopback UDP echo server, run by the (unfiltered) test process.</summary>
+internal sealed class UdpEchoServer : IDisposable
+{
+    private readonly UdpClient _udp;
+    private readonly CancellationTokenSource _cts = new();
+
+    public UdpEchoServer(IPAddress address)
+    {
+        _udp = new UdpClient(new IPEndPoint(address, 0));
+        Port = ((IPEndPoint)_udp.Client.LocalEndPoint!).Port;
+        _ = Loop();
+    }
+
+    public int Port { get; }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _udp.Dispose();
+    }
+
+    private async Task Loop()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                var r = await _udp.ReceiveAsync(_cts.Token);
+                await _udp.SendAsync(r.Buffer, r.RemoteEndPoint, _cts.Token);
+            }
+        }
+        catch (Exception)
+        {
+            // Socket closed.
+        }
+    }
+}
+
 /// <summary>Loopback echo server, run by the (unfiltered) test process.</summary>
 internal sealed class EchoServer : IDisposable
 {

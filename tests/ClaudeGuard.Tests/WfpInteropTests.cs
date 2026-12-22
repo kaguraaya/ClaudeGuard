@@ -40,6 +40,16 @@ public unsafe class WfpInteropTests
     }
 
     [Fact]
+    public void FilterEnumFlags_MatchHeaders()
+    {
+        // Regression: 0x4 is BOOTTIME_ONLY; using it as "include boot-time" made every
+        // enumeration come back empty, so cleanup silently deleted nothing.
+        Assert.Equal(0x4u, FwpConstants.FilterEnumFlagBootTimeOnly);
+        Assert.Equal(0x8u, FwpConstants.FilterEnumFlagIncludeBootTime);
+        Assert.Equal(0x10u, FwpConstants.FilterEnumFlagIncludeDisabled);
+    }
+
+    [Fact]
     public void Ipv4Address_IsEncodedInHostOrderInline()
     {
         var c = EncodeOne(WfpCondition.RemoteAddress(IPAddress.Loopback), WfpLayer.AleAuthConnectV4, out var arena);

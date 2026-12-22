@@ -1,7 +1,9 @@
 // ClaudeGuard.TestProbe - makes test connections and reports the outcome as JSON.
 //
 //   tcp  <ip> <port> [timeoutMs]   connect once; exit 0 if connected, 1 if not
-//   udp  <ip> <port>               send one datagram; exit 0 if the send succeeded
+//   udp  <ip> <port> [timeoutMs]   send one datagram and wait for it to be echoed back;
+//                                  exit 0 on echo (WFP drops blocked UDP silently, so a
+//                                  successful send alone proves nothing)
 //   hold <ip> <port>               connect, then for each stdin line "ping" send 4 bytes
 //                                  and wait (2 s) for them to be echoed; "quit" exits
 //   hold-permit <provider> <sublayer> <appPath> <port>
@@ -53,13 +55,18 @@ switch (args[0])
         try
         {
             using var udp = new Socket(ip.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-            udp.SendTo([1, 2, 3, 4], endpoint);
-            Report("udp", true, null, sw.ElapsedMilliseconds);
-            return 0;
+            udp.Connect(endpoint);
+            udp.Send([1, 2, 3, 4]);
+            using var cts = new CancellationTokenSource(timeoutMs);
+            var buffer = new byte[16];
+            var n = await udp.ReceiveAsync(buffer, SocketFlags.None, cts.Token);
+            var ok = n == 4;
+            Report("udp", ok, ok ? null : "ShortReply", sw.ElapsedMilliseconds);
+            return ok ? 0 : 1;
         }
-        catch (SocketException ex)
+        catch (Exception ex)
         {
-            Report("udp", false, ex.SocketErrorCode.ToString(), sw.ElapsedMilliseconds);
+            Report("udp", false, ErrorName(ex), sw.ElapsedMilliseconds);
             return 1;
         }
     }

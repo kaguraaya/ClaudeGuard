@@ -60,10 +60,12 @@ internal static class FwpConstants
     public const uint RpcCAuthnWinNT = 10;
     public const uint Infinite = 0xFFFFFFFF;
 
-    // FWP_FILTER_ENUM_TYPE / flags
+    // FWP_FILTER_ENUM_TYPE / FWP_FILTER_ENUM_FLAG_* (fwpmtypes.h). Note 0x4 is
+    // BOOTTIME_ONLY, which returns no ordinary filters at all.
     public const uint FilterEnumOverlapping = 1;
-    public const uint FilterEnumFlagIncludeBootTime = 0x00000004;
-    public const uint FilterEnumFlagIncludeDisabled = 0x00000008;
+    public const uint FilterEnumFlagBootTimeOnly = 0x00000004;
+    public const uint FilterEnumFlagIncludeBootTime = 0x00000008;
+    public const uint FilterEnumFlagIncludeDisabled = 0x00000010;
 }
 
 /// <summary>Well-known layer and condition GUIDs (fwpmu.h).</summary>

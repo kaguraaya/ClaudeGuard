@@ -14,6 +14,12 @@ public sealed record WfpPolicyKeys(Guid Provider, Guid Sublayer, string DisplayN
         new Guid("15b0bf96-e4fa-43fb-8983-787c4a88bcb0"),
         "ClaudeGuard");
 
+    /// <summary>Fixed keys for automated tests, so a crashed run can be cleaned up by the next.</summary>
+    public static WfpPolicyKeys Test { get; } = new(
+        new Guid("d1f0a6c2-58e3-4b7a-a1c4-9e2b7f3d6a10"),
+        new Guid("d1f0a6c2-58e3-4b7a-a1c4-9e2b7f3d6a11"),
+        "ClaudeGuard test");
+
     public static WfpPolicyKeys CreateRandom(string displayName) =>
         new(Guid.NewGuid(), Guid.NewGuid(), displayName);
 }

@@ -5,8 +5,8 @@
     connections from a separate probe executable, what is blocked and what is not.
     Need Windows and Administrator. Elsewhere they are skipped - unless
     CLAUDEGUARD_REQUIRE_WFP=1 (set in CI), in which case a skip is a failure.
-    Every test uses a random provider/sublayer and removes it afterwards; they never
-    touch the production ClaudeGuard objects.
+    Tests use a fixed test provider/sublayer (WfpPolicyKeys.Test), remove everything under
+    it before and after each test, and never touch the production ClaudeGuard objects.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
