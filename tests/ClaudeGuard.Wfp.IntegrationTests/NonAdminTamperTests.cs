@@ -21,7 +21,8 @@ public sealed class NonAdminTamperTests : IDisposable
         "ClaudeGuard non-admin test");
 
     private const string UserName = "cg_stduser";
-    private readonly string _password = "Cg!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+    // 14 characters: net.exe asks an interactive question for longer passwords.
+    private readonly string _password = "Cg!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)) + "z";
     private readonly WfpEnforcement? _enforcement;
 
     public NonAdminTamperTests()
@@ -35,7 +36,8 @@ public sealed class NonAdminTamperTests : IDisposable
         }
 
         Net("user", UserName, "/delete");
-        Assert.Equal(0, Net("user", UserName, _password, "/add"));
+        var (code, output) = NetWithOutput("user", UserName, _password, "/add");
+        Assert.True(code == 0, $"net user /add failed ({code}): {output}");
         _enforcement = WfpEnforcement.Open(Keys);
         Assert.Empty(_enforcement.EnsureLocked([Environment2.ProbePath]).Problems);
     }
@@ -111,19 +113,33 @@ public sealed class NonAdminTamperTests : IDisposable
         return result;
     }
 
-    private static int Net(params string[] args)
+    private static int Net(params string[] args) => NetWithOutput(args).Code;
+
+    private static (int Code, string Output) NetWithOutput(params string[] args)
     {
-        var psi = new ProcessStartInfo("net.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "net.exe"))
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+        };
         foreach (var a in args)
         {
             psi.ArgumentList.Add(a);
         }
 
         using var p = Process.Start(psi)!;
-        p.StandardOutput.ReadToEnd();
-        p.StandardError.ReadToEnd();
-        p.WaitForExit(30_000);
-        return p.ExitCode;
+        p.StandardInput.Close(); // never wait for an interactive answer
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(30_000))
+        {
+            p.Kill();
+            return (-2, "timeout");
+        }
+
+        return (p.ExitCode, (stdout.Result + stderr.Result).Trim());
     }
 
     private static SecureString ToSecure(string s)
