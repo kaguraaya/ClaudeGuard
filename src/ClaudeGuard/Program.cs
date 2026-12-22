@@ -1,0 +1,288 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Threading;
+using ClaudeGuard;
+using ClaudeGuard.Options;
+using ClaudeGuard.Services;
+using Microsoft.Extensions.Options;
+using Serilog;
+using Serilog.Events;
+
+var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+var logDirectory = Path.Combine(programData, "ClaudeGuard", "logs");
+Directory.CreateDirectory(logDirectory);
+
+var loggerConfig = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .Enrich.FromLogContext()
+    .WriteTo.File(
+        Path.Combine(logDirectory, "guardian-.log"),
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 30,
+        restrictedToMinimumLevel: LogEventLevel.Information);
+
+try
+{
+    // Requires permission to create/query the event source (LocalSystem has this;
+    // an interactive, non-elevated session does not). Degrade to file+console
+    // logging rather than let a Group-Policy-restricted Event Log take the whole
+    // service down.
+    loggerConfig = loggerConfig.WriteTo.EventLog(
+        "ClaudeGuard",
+        manageEventSource: true,
+        restrictedToMinimumLevel: LogEventLevel.Information);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Event Log sink unavailable, continuing with file logging only: {ex.Message}");
+}
+
+Log.Logger = loggerConfig.CreateLogger();
+
+// --- One-shot recovery/diagnostic CLI modes -----------------------------------------
+// These deliberately run BEFORE the single-instance guard and do not start the long-
+// running Windows Service worker at all: `--panic-reset` in particular must work even
+// if the registered service is stopped (or, for that matter, while it happens to be
+// running - restore operations are idempotent, so there is no harmful interaction
+// either way). All of the actual restore/diagnostic logic lives in the same guard
+// services the running service uses (DnsGuardService, IPv6GuardService,
+// FirewallGuardService, DiagnosticsService, BackupBundleService) - the CLI switch just
+// decides which one-shot action to invoke and then exits, exactly like the Tray app's
+// "Emergency Restore" / "Panic Reset" / "Run Diagnostics" buttons do (by launching this
+// same executable with these same flags as a child process).
+if (args.Contains("--panic-reset", StringComparer.OrdinalIgnoreCase))
+{
+    return await RunPanicResetAsync();
+}
+
+if (args.Contains("--diagnostics", StringComparer.OrdinalIgnoreCase))
+{
+    return await RunDiagnosticsAsync();
+}
+
+if (args.Contains("--disable-protection", StringComparer.OrdinalIgnoreCase))
+{
+    return await RunDisableProtectionAsync();
+}
+
+var restoreBackupIndex = Array.FindIndex(args, a => string.Equals(a, "--restore-backup", StringComparison.OrdinalIgnoreCase));
+if (restoreBackupIndex >= 0)
+{
+    if (restoreBackupIndex + 1 >= args.Length)
+    {
+        Console.Error.WriteLine("--restore-backup requires a snapshot directory path argument");
+        return 1;
+    }
+
+    return await RunRestoreBackupAsync(args[restoreBackupIndex + 1]);
+}
+
+// --- Normal Windows Service startup --------------------------------------------------
+
+// Single-instance guard: the Windows Service Control Manager already refuses to
+// start a second instance of a registered service by name, but this also protects
+// against the executable being launched directly (e.g. for testing) while the real
+// service is running - two independent processes both trying to mutate DNS/firewall/
+// IPv6 state concurrently is exactly the kind of race this tool cannot tolerate.
+Mutex? singleInstanceMutex;
+bool isFirstInstance;
+try
+{
+    singleInstanceMutex = new Mutex(initiallyOwned: true, @"Global\ClaudeGuard_SingleInstance", out isFirstInstance);
+}
+catch (UnauthorizedAccessException)
+{
+    // Lack SeCreateGlobalPrivilege (rare) - fall back to a session-local mutex. This
+    // still catches the common case of double-launching the exe in the same session,
+    // even if it can't see across Terminal Server sessions.
+    singleInstanceMutex = new Mutex(initiallyOwned: true, "ClaudeGuard_SingleInstance_Local", out isFirstInstance);
+}
+
+if (!isFirstInstance)
+{
+    Log.Fatal("Another instance of ClaudeGuard is already running - exiting immediately without touching any protection state");
+    Log.CloseAndFlush();
+    return 1;
+}
+
+try
+{
+    Log.Information("ClaudeGuard bootstrapping");
+
+    var builder = Host.CreateApplicationBuilder(args);
+
+    ConfigureServices(builder.Services, builder.Configuration);
+
+    builder.Services.AddHostedService<VpnGuardianWorker>();
+
+    builder.Services.AddWindowsService(options =>
+    {
+        options.ServiceName = "ClaudeGuard";
+    });
+
+    var host = builder.Build();
+    await host.RunAsync();
+    return 0;
+}
+catch (Exception ex)
+{
+    Log.Fatal(ex, "ClaudeGuard terminated unexpectedly");
+    return 1;
+}
+finally
+{
+    Log.CloseAndFlush();
+}
+
+// --- Local functions -----------------------------------------------------------------
+
+static void ConfigureServices(IServiceCollection services, IConfiguration configuration)
+{
+    services.AddSerilog();
+
+    services.Configure<VpnOptions>(configuration.GetSection(VpnOptions.SectionName));
+    services.Configure<ClaudeOptions>(configuration.GetSection(ClaudeOptions.SectionName));
+    services.Configure<DnsGuardOptions>(configuration.GetSection(DnsGuardOptions.SectionName));
+    services.Configure<FirewallOptions>(configuration.GetSection(FirewallOptions.SectionName));
+    services.Configure<IPv6Options>(configuration.GetSection(IPv6Options.SectionName));
+
+    services.AddHttpClient(nameof(PublicIpValidator));
+
+    services.AddSingleton<IPublicIpValidator, PublicIpValidator>();
+    services.AddSingleton<IVpnDetectionService, VpnDetectionService>();
+    services.AddSingleton<IDnsGuardService, DnsGuardService>();
+    services.AddSingleton<IIPv6GuardService, IPv6GuardService>();
+    services.AddSingleton<IFirewallGuardService, FirewallGuardService>();
+    services.AddSingleton<IClaudeProcessGuardService, ClaudeProcessGuardService>();
+    services.AddSingleton<IVpnClientDiscoveryService, VpnClientDiscoveryService>();
+    services.AddSingleton<IStartupSelfTestService, StartupSelfTestService>();
+    services.AddSingleton<IDiagnosticsService, DiagnosticsService>();
+    services.AddSingleton<IPanicResetService, PanicResetService>();
+    services.AddSingleton<IBackupBundleService, BackupBundleService>();
+}
+
+static IHost BuildOneShotHost(string[] cliArgs)
+{
+    var builder = Host.CreateApplicationBuilder(cliArgs);
+    ConfigureServices(builder.Services, builder.Configuration);
+    return builder.Build();
+}
+
+static async Task<int> RunPanicResetAsync()
+{
+    Log.Warning("--panic-reset invoked: restoring every system change ClaudeGuard could have made");
+    using var host = BuildOneShotHost(Array.Empty<string>());
+    var panicReset = host.Services.GetRequiredService<IPanicResetService>();
+
+    var result = await panicReset.RunAsync(CancellationToken.None);
+
+    foreach (var step in result.Steps)
+    {
+        Console.WriteLine(step);
+    }
+
+    Console.WriteLine(result.Success
+        ? "Panic reset completed successfully. No reboot is required."
+        : "Panic reset completed with one or more failures - see the steps above and the log file for details.");
+
+    Log.CloseAndFlush();
+    return result.Success ? 0 : 1;
+}
+
+static async Task<int> RunDiagnosticsAsync()
+{
+    using var host = BuildOneShotHost(Array.Empty<string>());
+    var diagnostics = host.Services.GetRequiredService<IDiagnosticsService>();
+
+    var report = await diagnostics.RunAsync(CancellationToken.None);
+
+    var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+    Console.WriteLine(json);
+
+    // Also written to a file: when the Tray app launches this in elevated mode
+    // (Verb=runas) to get a meaningful "Permissions" check result, ShellExecute does
+    // not allow redirecting stdout, so the Tray reads this file instead.
+    try
+    {
+        var reportProgramData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var reportPath = Path.Combine(reportProgramData, "ClaudeGuard", "last-diagnostics.json");
+        await File.WriteAllTextAsync(reportPath, json);
+    }
+    catch (Exception ex)
+    {
+        Log.Warning(ex, "Failed to write diagnostics report file");
+    }
+
+    Log.CloseAndFlush();
+    return report.OverallPassed ? 0 : 1;
+}
+
+static async Task<int> RunDisableProtectionAsync()
+{
+    Log.Warning("--disable-protection invoked: closing Claude and restoring normal network operation (protection stays off until re-enabled)");
+    using var host = BuildOneShotHost(Array.Empty<string>());
+
+    var claudeGuard = host.Services.GetRequiredService<IClaudeProcessGuardService>();
+    await claudeGuard.TerminateAsync(CancellationToken.None);
+
+    var claudeOptions = host.Services.GetRequiredService<IOptionsMonitor<ClaudeOptions>>().CurrentValue;
+    await WaitForClaudeExitAsync(claudeOptions, TimeSpan.FromSeconds(15));
+
+    var panicReset = host.Services.GetRequiredService<IPanicResetService>();
+    var result = await panicReset.RunAsync(CancellationToken.None);
+
+    foreach (var step in result.Steps)
+    {
+        Console.WriteLine(step);
+    }
+
+    Console.WriteLine(result.Success
+        ? "Claude closed and network state restored. Protection is now disabled."
+        : "Claude closed, but one or more restore steps failed - see the steps above and the log file for details.");
+
+    Log.CloseAndFlush();
+    return result.Success ? 0 : 1;
+}
+
+static async Task WaitForClaudeExitAsync(ClaudeOptions options, TimeSpan timeout)
+{
+    var names = (options.ProcessNames.Count > 0 ? options.ProcessNames : new List<string> { "Claude" })
+        .Select(n => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var deadline = DateTime.UtcNow + timeout;
+    while (DateTime.UtcNow < deadline)
+    {
+        if (names.All(n => Process.GetProcessesByName(n).Length == 0))
+        {
+            return;
+        }
+
+        await Task.Delay(300);
+    }
+
+    Log.Warning("Timed out waiting for all Claude-related processes to exit after --disable-protection");
+}
+
+static async Task<int> RunRestoreBackupAsync(string snapshotPath)
+{
+    Log.Warning("--restore-backup invoked for snapshot: {SnapshotPath}", snapshotPath);
+    using var host = BuildOneShotHost(Array.Empty<string>());
+    var backups = host.Services.GetRequiredService<IBackupBundleService>();
+
+    try
+    {
+        await backups.RestoreSnapshotAsync(snapshotPath, CancellationToken.None);
+        Console.WriteLine($"Restored from backup snapshot: {snapshotPath}");
+        Log.CloseAndFlush();
+        return 0;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Failed to restore backup snapshot: {ex.Message}");
+        Log.Fatal(ex, "Failed to restore backup snapshot {SnapshotPath}", snapshotPath);
+        Log.CloseAndFlush();
+        return 1;
+    }
+}

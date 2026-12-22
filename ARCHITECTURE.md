@@ -1,6 +1,13 @@
 # Architecture
 
-ClaudeVpnGuardian is a .NET 8 Worker Service (`Microsoft.NET.Sdk.Worker`) running as a
+> [!WARNING]
+> This document describes the **inherited upstream ClaudeVpnGuardian design**, which
+> ClaudeGuard v0.1 is replacing (machine-wide firewall/DNS/IPv6 lockdown -> per-app WFP
+> enforcement that stays in force while healthy). It is kept as a reference until the new
+> architecture document lands. Known defects of this design are listed in
+> [CHANGELOG.md](CHANGELOG.md) (Unreleased, "Known issues").
+
+ClaudeGuard is a .NET 10 Worker Service (`Microsoft.NET.Sdk.Worker`) running as a
 Windows Service under `LocalSystem`. It is built from a small number of single-purpose
 services wired together by dependency injection, orchestrated by one
 `BackgroundService`. Nothing here polls in a tight loop; the design is event-driven
@@ -241,14 +248,14 @@ a broken subsystem is to log it clearly and keep running locked down, not to exi
 Order of operations: Serilog setup (file sink always; Event Log sink wrapped in its
 own try/catch, degrading to file-only logging with a warning if source creation fails
 - e.g. under a restrictive Group Policy or when running non-elevated) -> single-instance
-Mutex (`Global\ClaudeVpnGuardian_SingleInstance`, falling back to a session-local name
+Mutex (`Global\ClaudeGuard_SingleInstance`, falling back to a session-local name
 if `SeCreateGlobalPrivilege` is unavailable) - a second instance logs a fatal message
 and exits immediately without touching any protection state -> DI container wiring
 (all guard services as singletons, bound to their `appsettings.json` section via the
 Options pattern) -> `AddWindowsService` + `AddHostedService<VpnGuardianWorker>` ->
 `host.RunAsync()`.
 
-## Data persisted to `%ProgramData%\ClaudeVpnGuardian\`
+## Data persisted to `%ProgramData%\ClaudeGuard\`
 
 | File | Written by | Purpose |
 |---|---|---|
@@ -267,7 +274,7 @@ Options pattern) -> `AddWindowsService` + `AddHostedService<VpnGuardianWorker>` 
 
 ## CLI recovery/diagnostic modes
 
-`ClaudeVpnGuardian.exe` accepts three flags that run a single one-shot action instead
+`ClaudeGuard.exe` accepts three flags that run a single one-shot action instead
 of starting the long-running Windows Service worker (see `Program.cs`). Each builds
 the same DI container the service uses (same guard service classes, same
 `appsettings.json`), just without `AddHostedService<VpnGuardianWorker>()` - so no
@@ -284,12 +291,12 @@ watchdog, no event subscriptions, just the requested action, then exit:
   `last-diagnostics.json`, because an elevated (UAC) launch cannot have its stdout
   redirected by the caller.
 - **`--restore-backup <path>`** - `BackupBundleService.RestoreSnapshotAsync`: clears
-  ClaudeVpnGuardian's firewall rules/profile defaults, resets DNS to DHCP, and
+  ClaudeGuard's firewall rules/profile defaults, resets DNS to DHCP, and
   re-enables IPv6 on every adapter. Route table entries captured in the snapshot are
   intentionally NOT replayed (see `IBackupBundleService` remarks - blindly rewriting
   routes risks cutting off connectivity, the opposite of what a recovery tool should do).
 
-## Tray app (`ClaudeVpnGuardian.Tray`)
+## Tray app (`ClaudeGuard.Tray`)
 
 A separate WPF project/executable, referencing the service project only for its public
 models and read-only store helpers (`VpnAdapterSelectionStore`, `StatusSnapshotStore`,
@@ -303,7 +310,7 @@ process-termination logic; every action is one of:
    `ServiceUnavailable`), which drives the tray icon (drawn programmatically -
    `TrayIconFactory` - rather than shipping `.ico` resource files) and the Status window.
 2. **Launch the guardian executable as a child process** - `GuardianCliInvoker` runs
-   `ClaudeVpnGuardian.exe --panic-reset` / `--diagnostics` / `--restore-backup`, either
+   `ClaudeGuard.exe --panic-reset` / `--diagnostics` / `--restore-backup`, either
    non-elevated (stdout captured directly) or elevated via `Verb=runas` (stdout cannot
    be redirected by Windows in that mode, so `--diagnostics`'s result is read back from
    `last-diagnostics.json` instead).
@@ -338,4 +345,4 @@ through GUID -> MAC -> description -> index -> last-known-alias.
 
 All options are bound via `IOptionsMonitor<T>` but read once into a plain field at
 service construction (`.CurrentValue`) - config changes require a service restart to
-take effect (`Restart-Service ClaudeVpnGuardian`), not hot-reload.
+take effect (`Restart-Service ClaudeGuard`), not hot-reload.

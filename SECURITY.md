@@ -1,6 +1,13 @@
 # Security model
 
-ClaudeVpnGuardian is a fail-closed VPN kill switch: while the configured VPN adapter
+> [!WARNING]
+> This document describes the **inherited upstream ClaudeVpnGuardian design**, which
+> ClaudeGuard v0.1 is replacing (machine-wide firewall/DNS/IPv6 lockdown -> per-app WFP
+> enforcement that stays in force while healthy). It is kept as a reference until the new
+> architecture document lands. Known defects of this design are listed in
+> [CHANGELOG.md](CHANGELOG.md) (Unreleased, "Known issues").
+
+ClaudeGuard is a fail-closed VPN kill switch: while the configured VPN adapter
 is not fully healthy, it prevents Claude Desktop/Code from communicating, prevents DNS
 resolution outside loopback, and default-denies outbound network traffic on every
 adapter except explicit, narrow exceptions for the VPN client and the VPN adapter
@@ -27,8 +34,8 @@ it can fail, and how to recover.
 **Out of scope - what this does NOT defend against:**
 
 - **A user or malware with local Administrator rights.** Anyone who can run
-  `sc stop ClaudeVpnGuardian`, `sc delete ClaudeVpnGuardian`, edit
-  `appsettings.json`, delete the files under `%ProgramData%\ClaudeVpnGuardian`, or
+  `sc stop ClaudeGuard`, `sc delete ClaudeGuard`, edit
+  `appsettings.json`, delete the files under `%ProgramData%\ClaudeGuard`, or
   disable Windows Firewall entirely can defeat this tool. This is a leak-prevention
   and misconfiguration-prevention tool, not a tamper-proof sandbox or an
   anti-malware/EDR product. It assumes the OS and the administrator account are
@@ -101,20 +108,20 @@ lowest-precedence fallback, so explicit Allow rules reliably win against it.
 
 **For a non-technical user**: the Tray app's **Emergency Restore** (one click, from the
 tray icon's right-click menu) is the intended primary recovery path - it restores DNS,
-IPv6, and firewall state to normal, removes all ClaudeVpnGuardian rules, flushes DNS,
+IPv6, and firewall state to normal, removes all ClaudeGuard rules, flushes DNS,
 and reports success/failure, requiring only a single UAC approval. **Panic Reset** in
 the same menu does the identical restore and is provided as a second, explicitly-named
-entry point matching `ClaudeVpnGuardian.exe --panic-reset`, which is also directly
+entry point matching `ClaudeGuard.exe --panic-reset`, which is also directly
 runnable from an elevated command prompt without the Tray app at all (e.g. if the Tray
 itself won't start, or on a machine where only console access is available).
 
 **If the machine seems stuck in lockdown** (Claude won't start, no internet, and the
 VPN genuinely is healthy):
 
-1. Check the log: `Get-Content "$env:ProgramData\ClaudeVpnGuardian\logs\guardian-<date>.log" -Tail 100`
+1. Check the log: `Get-Content "$env:ProgramData\ClaudeGuard\logs\guardian-<date>.log" -Tail 100`
    - Look for repeated "VPN still unhealthy: ..." lines - the reasons list tells you
      exactly which of the 8 health checks is failing. The Tray app's "Run Diagnostics"
-     (or `ClaudeVpnGuardian.exe --diagnostics`) gives the same information as a
+     (or `ClaudeGuard.exe --diagnostics`) gives the same information as a
      structured, color-coded report.
 2. Verify the VPN adapter is correctly identified: use the Tray app's "Select VPN
    Adapter..." window (preferred - avoids typos and survives renames), or verify
@@ -122,16 +129,16 @@ VPN genuinely is healthy):
    (`Get-NetAdapter | Format-Table Name, InterfaceDescription`) if still using the
    legacy pattern-based configuration.
 3. If everything looks correct but the service is confused, use "Restart Service" or
-   "Reapply Protection" from the Tray menu (or `Restart-Service ClaudeVpnGuardian`) -
+   "Reapply Protection" from the Tray menu (or `Restart-Service ClaudeGuard`) -
    this triggers the crash-safe cleanup pass, then a fresh evaluation.
 4. Use the Tray's **Emergency Restore** / **Panic Reset**, or run
-   `ClaudeVpnGuardian.exe --panic-reset` directly, to force a full restore regardless of
+   `ClaudeGuard.exe --panic-reset` directly, to force a full restore regardless of
    service state.
 5. As a last resort, `.\uninstall.ps1` restores DNS/IPv6/firewall to normal and removes
    the service entirely; re-run `.\install.ps1` for a completely clean start.
 
 **If you need to disable protection temporarily** (e.g. for troubleshooting an
-unrelated network issue): `Stop-Service ClaudeVpnGuardian` does **not** restore
+unrelated network issue): `Stop-Service ClaudeGuard` does **not** restore
 anything (by design - see below), so this alone will not give you a working network.
 Use `.\uninstall.ps1` (or manually run
 `Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction NotConfigured`
@@ -143,7 +150,7 @@ you do.
 
 `VpnGuardianWorker.StopAsync` deliberately does not undo DNS/IPv6/firewall/process
 lockdown. A kill switch that resets itself the moment something calls
-`net stop ClaudeVpnGuardian` would be trivially bypassable by anything that can run
+`net stop ClaudeGuard` would be trivially bypassable by anything that can run
 one command. Restoration only happens via: a genuine healthy-VPN transition, the
 crash-safe cleanup pass at the start of the next run, or an administrator explicitly
 running `uninstall.ps1`.
@@ -199,8 +206,8 @@ running `uninstall.ps1`.
   through the standard Windows networking stack.
 - **The Tray app does not expand the threat model.** It runs unelevated by default and
   holds no protection logic of its own - it only reads `status.json`/`vpn-adapter.json`
-  under the already-ACL'd `%ProgramData%\ClaudeVpnGuardian\` directory, and launches
-  `ClaudeVpnGuardian.exe` (itself, or elevated via a standard UAC prompt) for anything
+  under the already-ACL'd `%ProgramData%\ClaudeGuard\` directory, and launches
+  `ClaudeGuard.exe` (itself, or elevated via a standard UAC prompt) for anything
   that mutates state. Anyone able to run the Tray app as the logged-in user could
-  already invoke `ClaudeVpnGuardian.exe --panic-reset` directly and trigger the same
+  already invoke `ClaudeGuard.exe --panic-reset` directly and trigger the same
   UAC prompt themselves - the Tray is a convenience layer, not a new privilege boundary.

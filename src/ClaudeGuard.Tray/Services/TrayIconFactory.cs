@@ -1,0 +1,82 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using ClaudeGuard.Tray.Models;
+
+namespace ClaudeGuard.Tray.Services;
+
+/// <summary>
+/// Draws the four tray icon states programmatically (a filled circle in the
+/// corresponding color) rather than shipping .ico resource files - keeps the whole
+/// Tray app a genuinely single, self-contained EXE with no extra asset files to lose.
+/// </summary>
+public static class TrayIconFactory
+{
+    public static Icon CreateStatusIcon(TrayState state)
+    {
+        var color = state switch
+        {
+            TrayState.Protected => Color.FromArgb(255, 46, 160, 67),        // green
+            TrayState.Connecting => Color.FromArgb(255, 227, 179, 27),      // yellow
+            TrayState.LockdownActive => Color.FromArgb(255, 218, 54, 51),   // red
+            TrayState.ServiceUnavailable => Color.FromArgb(255, 110, 118, 129), // gray
+            _ => Color.Gray
+        };
+
+        const int size = 32;
+        using var bitmap = new Bitmap(size, size);
+        using (var g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+
+            using var brush = new SolidBrush(color);
+            g.FillEllipse(brush, 3, 3, size - 6, size - 6);
+
+            using var pen = new Pen(Color.FromArgb(120, Color.Black), 1.5f);
+            g.DrawEllipse(pen, 3, 3, size - 6, size - 6);
+        }
+
+        var hIcon = bitmap.GetHicon();
+        try
+        {
+            using var tempIcon = Icon.FromHandle(hIcon);
+            using var stream = new MemoryStream();
+            tempIcon.Save(stream);
+            stream.Position = 0;
+            return new Icon(stream);
+        }
+        finally
+        {
+            if (hIcon != IntPtr.Zero)
+            {
+                DestroyIcon(hIcon);
+            }
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    public static string Tooltip(TrayState state, string? extraLine = null)
+    {
+        var statusText = state switch
+        {
+            TrayState.Protected => "Protected",
+            TrayState.Connecting => "Connecting",
+            TrayState.LockdownActive => "Lockdown active",
+            TrayState.ServiceUnavailable => "Service unavailable",
+            _ => "Unknown"
+        };
+
+        var text = $"ClaudeGuard\nStatus: {statusText}";
+        if (!string.IsNullOrEmpty(extraLine))
+        {
+            text += $"\n{extraLine}";
+        }
+
+        // NotifyIcon.Text has a 127-character limit.
+        return text.Length > 127 ? text[..127] : text;
+    }
+}

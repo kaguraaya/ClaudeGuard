@@ -1,4 +1,4 @@
-# Contributing to ClaudeVpnGuardian
+# Contributing to ClaudeGuard
 
 Thanks for considering a contribution. This is a security-sensitive tool (a fail-closed
 network kill switch), so please read [SECURITY.md](SECURITY.md) and
@@ -19,14 +19,23 @@ exist specifically to close a leak path found during development).
 
 ## Development setup
 
-- .NET 8 SDK, Windows (the service and Tray app both require Windows-only APIs -
-  Windows Firewall, NetAdapter/NetSecurity PowerShell modules, WMI).
-- Open `ClaudeVpnGuardian.sln` or build from the command line:
+- .NET 10 SDK (pinned by `global.json`). Package versions are managed centrally in
+  `Directory.Packages.props`; shared build settings live in `Directory.Build.props`.
+- Running the service and Tray app requires Windows. Building does not: the projects set
+  `EnableWindowsTargeting`, so they compile on Linux/macOS too.
+- Open `ClaudeGuard.sln` or build from the command line:
 
   ```powershell
-  dotnet build -c Release
-  dotnet test
+  dotnet build ClaudeGuard.sln -c Release
+  # Service unit tests: any OS with the .NET 10 runtime
+  dotnet test --project tests/ClaudeGuard.Tests -c Release
+  # Everything, including the WPF tray tests: Windows only
+  dotnet test --solution ClaudeGuard.sln -c Release
   ```
+
+- Tests use xUnit v3 on Microsoft.Testing.Platform (selected in `global.json`).
+- CI (`.github/workflows/ci.yml`) runs the unit tests on Linux and the full build
+  (warnings as errors), all tests and a vulnerable-package scan on Windows.
 
 - The service and Tray app both require elevation (Administrator) to actually
   exercise their DNS/firewall/IPv6/process logic. Running either non-elevated for a
@@ -41,7 +50,7 @@ exist specifically to close a leak path found during development).
 ## Pull requests
 
 - Keep changes focused - one concern per PR.
-- Add or update unit tests in `tests/ClaudeVpnGuardian.Tests` for any pure logic
+- Add or update unit tests in `tests/ClaudeGuard.Tests` for any pure logic
   change (adapter matching, options defaults, DTOs, PowerShell-escaping helpers,
   etc). Logic that depends on live DNS/firewall/IPv6/process state generally can't be
   meaningfully unit tested - update the manual test checklist in `README.md` instead.

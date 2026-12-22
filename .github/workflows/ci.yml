@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  # Fast feedback: pure-logic unit tests that do not need Windows.
+  unit-linux:
+    name: Unit tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore tests/ClaudeGuard.Tests/ClaudeGuard.Tests.csproj
+      - name: Test
+        run: dotnet test --project tests/ClaudeGuard.Tests -c Release --no-restore
+
+  # Full build + every test project on Windows. Windows runners run elevated, which is
+  # what the WFP integration tests added in v0.1 M2 will rely on.
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore ClaudeGuard.sln
+      - name: Build (warnings are errors)
+        run: dotnet build ClaudeGuard.sln -c Release --no-restore -warnaserror
+      - name: Test
+        run: dotnet test --solution ClaudeGuard.sln -c Release --no-build --report-xunit-trx --results-directory TestResults
+      - name: Vulnerable package scan
+        shell: pwsh
+        run: |
+          $out = dotnet package list --project ClaudeGuard.sln --vulnerable --include-transitive 2>&1 | Out-String
+          Write-Output $out
+          if ($out -match 'has the following vulnerable packages') { throw 'Vulnerable packages found' }
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-windows
+          path: TestResults
+          if-no-files-found: ignore

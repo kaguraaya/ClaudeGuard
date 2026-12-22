@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Builds, publishes and installs the ClaudeVpnGuardian Windows Service.
+    Builds, publishes and installs the ClaudeGuard Windows Service.
 
 .DESCRIPTION
     Publishes the worker service (framework-dependent, win-x64) to the target
@@ -19,24 +19,33 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallPath = "$env:ProgramFiles\ClaudeVpnGuardian",
+    [string]$InstallPath = "$env:ProgramFiles\ClaudeGuard",
     [string]$Configuration = "Release"
 )
 
 $ErrorActionPreference = "Stop"
-$ServiceName = "ClaudeVpnGuardian"
-$DisplayName = "Claude VPN Guardian"
-$Description = "Fail-closed VPN kill switch for Claude Desktop / Claude Code. Blocks DNS, network egress and Claude/Node processes whenever the configured VPN adapter is not healthy."
+$ServiceName = "ClaudeGuard"
+$DisplayName = "ClaudeGuard"
+$Description = "[v0.1.0-dev, under reconstruction] Fail-closed VPN kill switch for Claude Desktop / Claude Code. Blocks DNS, network egress and Claude/Node processes whenever the configured VPN adapter is not healthy."
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$CsProj = Join-Path $RepoRoot "src\ClaudeVpnGuardian\ClaudeVpnGuardian.csproj"
-$TrayCsProj = Join-Path $RepoRoot "src\ClaudeVpnGuardian.Tray\ClaudeVpnGuardian.Tray.csproj"
+$CsProj = Join-Path $RepoRoot "src\ClaudeGuard\ClaudeGuard.csproj"
+$TrayCsProj = Join-Path $RepoRoot "src\ClaudeGuard.Tray\ClaudeGuard.Tray.csproj"
 
 if (-not (Test-Path $CsProj)) {
     throw "Could not find project file at '$CsProj'. Run this script from the repository root."
 }
 
-Write-Host "== ClaudeVpnGuardian installer ==" -ForegroundColor Cyan
+Write-Host "== ClaudeGuard installer ==" -ForegroundColor Cyan
+
+# --- Refuse to install next to the upstream ClaudeVpnGuardian service ---
+# The upstream service rewrites machine-wide DNS / IPv6 / firewall-profile settings. Two
+# guardians fighting over the same machine would make both states unverifiable, so the
+# old one has to be removed first with its own uninstall.ps1 (which restores what it changed).
+$legacy = Get-Service -Name "ClaudeVpnGuardian" -ErrorAction SilentlyContinue
+if ($legacy) {
+    throw "The upstream 'ClaudeVpnGuardian' service is installed. Uninstall it first with its own uninstall.ps1 (it restores the DNS/IPv6/firewall settings it changed), then re-run this script."
+}
 
 # --- Stop / remove any existing installation so re-running this script is safe ---
 $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -61,18 +70,18 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
 }
 
-$ExePath = Join-Path $InstallPath "ClaudeVpnGuardian.exe"
+$ExePath = Join-Path $InstallPath "ClaudeGuard.exe"
 if (-not (Test-Path $ExePath)) {
     throw "Publish succeeded but '$ExePath' was not found."
 }
 
 # --- Publish the Tray management console alongside the service ---
-$TrayExePath = Join-Path $InstallPath "ClaudeVpnGuardian.Tray.exe"
+$TrayExePath = Join-Path $InstallPath "ClaudeGuard.Tray.exe"
 if (Test-Path $TrayCsProj) {
     Write-Host "Publishing Tray app to '$InstallPath'..." -ForegroundColor Cyan
 
     # Stop any running Tray instance first so the publish doesn't fail with a file lock.
-    Get-Process -Name "ClaudeVpnGuardian.Tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name "ClaudeGuard.Tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
     dotnet publish $TrayCsProj -c $Configuration -r win-x64 --self-contained false -o $InstallPath
     if ($LASTEXITCODE -ne 0) {
@@ -84,13 +93,13 @@ if (Test-Path $TrayCsProj) {
         # (a plain shortcut - no registry Run-key trickery, easy for a user to remove
         # themselves by deleting the shortcut if they ever want to).
         $startupFolder = [Environment]::GetFolderPath("CommonStartup")
-        $shortcutPath = Join-Path $startupFolder "Claude VPN Guardian Tray.lnk"
+        $shortcutPath = Join-Path $startupFolder "ClaudeGuard Tray.lnk"
         try {
             $shell = New-Object -ComObject WScript.Shell
             $shortcut = $shell.CreateShortcut($shortcutPath)
             $shortcut.TargetPath = $TrayExePath
             $shortcut.WorkingDirectory = $InstallPath
-            $shortcut.Description = "Claude VPN Guardian - tray management console"
+            $shortcut.Description = "ClaudeGuard - tray management console"
             $shortcut.Save()
             Write-Host "Tray app will start automatically at logon (shortcut: $shortcutPath)" -ForegroundColor Green
         } catch {
@@ -104,7 +113,7 @@ if (Test-Path $TrayCsProj) {
 # --- Ensure ProgramData state directory exists, locked down to admins/SYSTEM only ---
 # Contains DNS/IPv6 backups and the known-Claude-path list - not secret, but should not
 # be world-writable (tampering could make restore land in a wrong/unsafe state).
-$StateDir = Join-Path $env:ProgramData "ClaudeVpnGuardian"
+$StateDir = Join-Path $env:ProgramData "ClaudeGuard"
 New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $StateDir "logs") -Force | Out-Null
 

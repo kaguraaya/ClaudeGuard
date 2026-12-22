@@ -52,15 +52,15 @@ Thumbs.db
 desktop.ini
 $RECYCLE.BIN/
 
-# Logs and runtime state produced by ClaudeVpnGuardian itself - never ship real
+# Logs and runtime state produced by ClaudeGuard itself - never ship real
 # machine data (backups, known-process paths, status snapshots, diagnostics) with
 # the source. All of this lives under %ProgramData% in a real install, not the repo,
 # but is excluded defensively in case anything was ever generated locally under here.
 *.log
 logs/
 Backups/
-**/ClaudeVpnGuardian/logs/
-**/ClaudeVpnGuardian/Backups/
+**/ClaudeGuard/logs/
+**/ClaudeGuard/Backups/
 dns-backup.json
 ipv6-backup.json
 firewall-backup.json

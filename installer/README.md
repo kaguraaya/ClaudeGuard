@@ -1,6 +1,6 @@
 # Installer
 
-`ClaudeVpnGuardianSetup.exe` is a one-click Windows installer built with
+`ClaudeGuardSetup.exe` is a one-click Windows installer built with
 [Inno Setup](https://jrsoftware.org/isinfo.php).
 
 ## Why Inno Setup
@@ -22,7 +22,7 @@
 
 ## Rebuilding the installer
 
-On a Windows machine with the **.NET 8 SDK** and **Inno Setup 6** installed:
+On a Windows machine with the **.NET 10 SDK** and **Inno Setup 6** installed:
 
 ```powershell
 winget install JRSoftware.InnoSetup   # if not already installed
@@ -31,22 +31,22 @@ cd installer
 ```
 
 This publishes both the service and Tray app (Release, win-x64, framework-dependent)
-into `installer\staging\`, then compiles `ClaudeVpnGuardian.iss` into
-`installer\Output\ClaudeVpnGuardianSetup.exe`.
+into `installer\staging\`, then compiles `ClaudeGuard.iss` into
+`installer\Output\ClaudeGuardSetup.exe`.
 
 Neither `staging\` nor `Output\` are committed to source control (see `.gitignore`) -
-they are build output, regenerated from `ClaudeVpnGuardian.iss` and the current source
+they are build output, regenerated from `ClaudeGuard.iss` and the current source
 every time.
 
 ## What the installer does
 
-Equivalent to running `install.ps1`, but end users need only the .NET 8 **runtime**
+Equivalent to running `install.ps1`, but end users need only the .NET 10 **runtime**
 (not the SDK), and get a familiar installer/uninstaller experience:
 
-1. Stops and removes any existing `ClaudeVpnGuardian` service/Tray process (safe
+1. Stops and removes any existing `ClaudeGuard` service/Tray process (safe
    reinstall/upgrade).
-2. Copies the published service + Tray app to `C:\Program Files\ClaudeVpnGuardian`.
-3. Creates and ACL-locks the `%ProgramData%\ClaudeVpnGuardian` state directory
+2. Copies the published service + Tray app to `C:\Program Files\ClaudeGuard`.
+3. Creates and ACL-locks the `%ProgramData%\ClaudeGuard` state directory
    (Administrators + SYSTEM only).
 4. Registers the Windows Service (`sc.exe create`, Automatic start, LocalSystem),
    configures failure recovery (restart on every failure, 30s delay), and starts it.
@@ -58,8 +58,8 @@ Equivalent to running `install.ps1`, but end users need only the .NET 8 **runtim
 
 ## What the uninstaller does
 
-Runs `ClaudeVpnGuardian.exe --panic-reset` (the same service-independent, idempotent
+Runs `ClaudeGuard.exe --panic-reset` (the same service-independent, idempotent
 restore routine backing the Tray app's Emergency Restore button) **before** removing
 any files, so DNS, IPv6, and firewall state are always restored to normal - then stops
 and deletes the service and removes the installed files and shortcuts. Reachable via
-**Settings > Apps** or the Start Menu "Uninstall Claude VPN Guardian" shortcut.
+**Settings > Apps** or the Start Menu "Uninstall ClaudeGuard" shortcut.

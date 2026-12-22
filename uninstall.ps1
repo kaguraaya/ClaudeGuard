@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Stops and removes the ClaudeVpnGuardian Windows Service and restores normal
+    Stops and removes the ClaudeGuard Windows Service and restores normal
     networking (DNS, IPv6, firewall) so the machine is never left in a locked-down
     state after the guardian itself is gone.
 
@@ -16,15 +16,15 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$ServiceName = "ClaudeVpnGuardian"
-$StateDir = Join-Path $env:ProgramData "ClaudeVpnGuardian"
-$RuleNamePrefix = "ClaudeVpnGuardian_Block_All_NonVPN"
+$ServiceName = "ClaudeGuard"
+$StateDir = Join-Path $env:ProgramData "ClaudeGuard"
+$RuleNamePrefix = "ClaudeGuard_Block_All_NonVPN"
 
-Write-Host "== ClaudeVpnGuardian uninstaller ==" -ForegroundColor Cyan
+Write-Host "== ClaudeGuard uninstaller ==" -ForegroundColor Cyan
 
 # --- Stop the Tray app and remove its Startup shortcut ---
-Get-Process -Name "ClaudeVpnGuardian.Tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$trayShortcut = Join-Path ([Environment]::GetFolderPath("CommonStartup")) "Claude VPN Guardian Tray.lnk"
+Get-Process -Name "ClaudeGuard.Tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$trayShortcut = Join-Path ([Environment]::GetFolderPath("CommonStartup")) "ClaudeGuard Tray.lnk"
 if (Test-Path $trayShortcut) {
     Remove-Item $trayShortcut -Force -ErrorAction SilentlyContinue
 }
@@ -119,7 +119,7 @@ if (Test-Path $firewallBackupPath) {
 }
 
 # --- Remove firewall rules created by the guardian (VPN allow-list + app-block rules) ---
-Write-Host "Removing ClaudeVpnGuardian firewall rules..." -ForegroundColor Cyan
+Write-Host "Removing ClaudeGuard firewall rules..." -ForegroundColor Cyan
 Get-NetFirewallRule -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like "$RuleNamePrefix*" -or $_.DisplayName -like "$RuleNamePrefix*" } |
     Remove-NetFirewallRule -ErrorAction SilentlyContinue
@@ -132,11 +132,11 @@ if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
 
 # --- Optional purge of installed files / state / logs ---
 if ($Purge) {
-    $InstallPath = "$env:ProgramFiles\ClaudeVpnGuardian"
+    $InstallPath = "$env:ProgramFiles\ClaudeGuard"
     Write-Host "Purging installed files and state (-Purge specified)..." -ForegroundColor Yellow
     if (Test-Path $InstallPath) { Remove-Item -Recurse -Force $InstallPath -ErrorAction SilentlyContinue }
     if (Test-Path $StateDir) { Remove-Item -Recurse -Force $StateDir -ErrorAction SilentlyContinue }
 }
 
 Write-Host ""
-Write-Host "ClaudeVpnGuardian has been uninstalled and normal networking has been restored." -ForegroundColor Green
+Write-Host "ClaudeGuard has been uninstalled and normal networking has been restored." -ForegroundColor Green

@@ -5,6 +5,55 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - ClaudeGuard 0.1.0-dev
+
+ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
+at 0.1.0; entries below this one are the upstream project's history.
+
+### Changed
+
+- Renamed the project to **ClaudeGuard**: solution, projects, assemblies (`ClaudeGuard.exe`,
+  `ClaudeGuard.Tray.exe`), namespaces, Windows service name, `%ProgramData%\ClaudeGuard`
+  state directory, event log source, mutex and firewall rule prefixes. `install.ps1`
+  refuses to install while the upstream `ClaudeVpnGuardian` service is still present.
+- Migrated from .NET 8 (out of support since 2026-11-10) to **.NET 10 LTS**; Microsoft
+  packages moved to 10.0.16, Serilog packages to their current releases.
+- Added `global.json` (SDK pin), `Directory.Build.props` (shared settings, NuGet audit,
+  Windows targeting so the code also compiles on Linux) and `Directory.Packages.props`
+  (central package versions). Dropped the redundant `Microsoft.CSharp` reference.
+- Tests moved to xUnit v3 on Microsoft.Testing.Platform. Service tests no longer reference
+  the WPF tray, so they run on any OS; tray tests moved to `tests/ClaudeGuard.Tray.Tests`.
+- Added CI (`.github/workflows/ci.yml`): Linux unit tests; Windows build with warnings as
+  errors, all tests and a vulnerable-package scan.
+
+### Removed
+
+- **Time-zone forcing** (`TimeZoneGuardService`, `CountryTimeZoneMapper`, its options,
+  status fields and tray UI). It changed the system time zone to match the VPN exit
+  country, i.e. it altered a location signal, which is outside ClaudeGuard's scope.
+  Machines that used it upstream should restore their time zone with upstream's
+  uninstall before installing ClaudeGuard.
+
+### Known issues (inherited design, being replaced in v0.1)
+
+The protection logic is still upstream's. A code audit found, among others:
+
+- Startup restores DNS/IPv6/firewall to normal *before* re-locking; a healthy result removes
+  every restriction; evaluation errors are only logged.
+- Lockdown state is saved as "locked" before the firewall change is applied, and a failed
+  change is not retried; the status shown in the tray is derived from the health result,
+  not from the actual system state.
+- The lockdown is machine-wide (firewall default outbound action, DNS on every adapter,
+  IPv6 bindings) instead of being limited to Claude, and existing firewall allow rules can
+  bypass it.
+- The process guard matches `claude.exe` (the CLI) as the Desktop root process and kills
+  its whole process tree (including builds or git commands it is running); after
+  recovery the service relaunches Claude from Session 0 as SYSTEM.
+- The IPv6 leak check reports "no leak" when it cannot enumerate adapters; the DNS probe
+  accepts SERVFAIL/REFUSED answers as working DNS; one default GeoIP provider is plain HTTP.
+- Every 10 seconds the service makes outbound probe connections and writes a log line and
+  a status file; every firewall/DNS/IPv6 change starts a PowerShell process.
+
 ## [1.0.1] - 2026-07-27
 
 Bug-fix follow-up, found from real-world logs shortly after the 1.0.0 install.
