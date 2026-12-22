@@ -37,13 +37,16 @@ Claude's traffic instead of killing Claude.
 
 Claude's connections to other local services (IDE integration, HTTP MCP servers, dev
 servers) are handled by a separate policy, because a connection to `127.0.0.1` never
-passes through Clash or v2rayN. **Balanced** mode (default) permits a local port only
-after checking that every program listening on it is an ordinary program, not a proxy,
-tunnel or port forwarder; **Strict** mode permits only the verified proxy port and the
-ports and programs you add.
+passes through Clash or v2rayN. **Strict** mode (default) permits only the verified proxy
+port and the ports and programs you add; IDE integration and HTTP MCP servers need their
+program (for example `Code.exe`) added. **Balanced** is a compatibility mode you must choose
+explicitly: it permits a local port after checking that every program listening on it is
+an ordinary program, not a proxy, tunnel or port forwarder. Neither mode removes relay
+risk completely: an allowed program is trusted for every port it opens, and an allowed
+port is not bound to a program.
 
 > [!IMPORTANT]
-> **Known limitation of Balanced mode.** Windows does not announce new listening
+> **Known limitation of Balanced mode (opt-in).** Windows does not announce new listening
 > sockets, so ClaudeGuard re-reads the listener table on an interval (default 5 s,
 > configurable 1–60 s). New ports stay blocked until checked, and a listener's exit is
 > detected immediately. But if a still-running program closes a permitted port and a

@@ -1,7 +1,9 @@
 # Local connections (loopback) policy
 
-Status: implemented in `ClaudeGuard.Wfp` (v0.1.0-dev), not yet wired into the service.
-Decision record: D-020 (the "middle route"), adopted 2026-12-22.
+Status: implemented in `ClaudeGuard.Wfp` (v0.1.0-dev).
+Decision records: D-020/D-024 (the "middle route", now the Balanced compatibility mode) and
+D-027 (2026-12-22): **Strict is the default**; Balanced must be chosen explicitly and its
+limitations are shown when it is.
 
 ## What this covers
 
@@ -19,12 +21,12 @@ keeps following the proxy client's rules.
 
 ## Modes
 
-| | Balanced (default) | Strict |
+| | Strict (default) | Balanced (compatibility, opt-in) |
 |---|---|---|
 | Verified proxy port | permitted | permitted |
 | Ports you add | permitted | permitted |
 | Ports opened by programs you add (any port they pick) | permitted | permitted |
-| Port whose listeners are all ordinary programs (IDE, MCP server, database, ...) | permitted after the check | blocked |
+| Port whose listeners are all ordinary programs (IDE, MCP server, database, ...) | blocked | permitted after the check |
 | Port where any listener is a proxy, tunnel, reverse proxy or port forwarder | blocked | blocked |
 | Port whose listener cannot be identified | blocked | blocked |
 | Port nobody has checked yet | blocked | blocked |
@@ -34,6 +36,11 @@ HTTP MCP servers do not work until their program (for example `Code.exe`) or por
 Adding the program is usually enough, because IDE ports change on every start.
 MCP servers that Claude starts over stdio do not use local ports and are not affected
 in either mode.
+
+Neither mode removes relay risk completely. Strict mode only permits what you added: a
+program you allow is trusted for every port it opens (including if it forwards traffic),
+and a port you allow is permitted whoever listens on it. An allowed port is **not** bound
+to a program's identity.
 
 ### How a listener is classified (Balanced)
 
@@ -65,8 +72,9 @@ costs a few milliseconds of CPU.
 
 ## Known limitations (Balanced mode)
 
-These are stated here and in the README on purpose. Strict mode has none of the
-name-based or window-based gaps below, at the cost of manual allow lists.
+These are stated here, in the README and when Balanced mode is selected, on purpose.
+Strict mode (the default) has none of the name-based or window-based gaps below, at the
+cost of manual allow lists; limitations 3 and 4 apply to both modes.
 
 1. **Windows does not announce new listening sockets.** ClaudeGuard learns about them by
    re-reading the listener table. Between two reads:

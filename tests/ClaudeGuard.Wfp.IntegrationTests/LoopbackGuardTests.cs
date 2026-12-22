@@ -15,7 +15,7 @@ public sealed class LoopbackGuardTests : IDisposable
         "ClaudeGuard loopback test");
 
     // Slow timer on purpose: anything that happens faster was event-driven.
-    private static readonly LoopbackOptions Slow = new() { RefreshInterval = TimeSpan.FromSeconds(60) };
+    private static readonly LoopbackOptions Slow = new() { Mode = LoopbackMode.Balanced, RefreshInterval = TimeSpan.FromSeconds(60) };
 
     private readonly string[] _apps = [Environment2.ProbePath];
     private readonly WfpEnforcement? _enforcement;

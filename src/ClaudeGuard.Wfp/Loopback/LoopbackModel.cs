@@ -6,23 +6,25 @@ namespace ClaudeGuard.Wfp.Loopback;
 public enum LoopbackMode
 {
     /// <summary>
-    /// Default ("middle route"). Unknown ports stay blocked until checked; a port is
-    /// permitted only while every program listening on it is an ordinary program
-    /// (not a proxy, tunnel or port forwarder).
-    /// </summary>
-    Balanced,
-
-    /// <summary>
-    /// Only the verified proxy port, ports the user added, and ports opened by programs
-    /// the user added. Nothing is decided automatically.
+    /// Default (D-027). Only the verified proxy port, ports the user added, and ports
+    /// opened by programs the user added. Nothing is decided automatically.
     /// </summary>
     Strict,
+
+    /// <summary>
+    /// Compatibility mode the user must choose explicitly ("middle route", D-020/D-024).
+    /// Unknown ports stay blocked until checked; a port is permitted only while every
+    /// program listening on it is classified as ordinary (not a proxy, tunnel or port
+    /// forwarder). Classification is by executable name and there is a re-bind window
+    /// between listener-table reads: see docs/loopback-policy.md.
+    /// </summary>
+    Balanced,
 }
 
 /// <summary>User-facing loopback settings. Every list is matched case-insensitively.</summary>
 public sealed record LoopbackOptions
 {
-    public LoopbackMode Mode { get; init; } = LoopbackMode.Balanced;
+    public LoopbackMode Mode { get; init; } = LoopbackMode.Strict;
 
     /// <summary>
     /// How often the listener table is re-read. Windows does not announce new listeners,

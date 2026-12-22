@@ -8,13 +8,21 @@ namespace ClaudeGuard.Tests;
 public class LoopbackPolicyTests
 {
     private static readonly IReadOnlySet<ushort> None = new HashSet<ushort>();
-    private static readonly LoopbackOptions Balanced = new();
+    private static readonly LoopbackOptions Balanced = new() { Mode = LoopbackMode.Balanced };
 
     private static ListenerInfo L(ushort port, string? image, int pid = 1000, IPAddress? address = null) =>
         new(address ?? IPAddress.Loopback, port, pid, image, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 
     private static PortDecision One(IEnumerable<ListenerInfo> listeners, LoopbackOptions? options = null, IReadOnlySet<ushort>? excluded = null, IReadOnlySet<ushort>? portProxy = null) =>
         Assert.Single(LoopbackPolicy.Decide(listeners, options ?? Balanced, excluded ?? None, portProxy ?? None));
+
+    [Fact]
+    public void Default_IsStrict()
+    {
+        Assert.Equal(LoopbackMode.Strict, new LoopbackOptions().Mode);
+        var d = Assert.Single(LoopbackPolicy.Decide([L(5000, @"C:\code\Code.exe")], new LoopbackOptions(), None, None));
+        Assert.Equal(PortVerdict.Block, d.Verdict);
+    }
 
     [Fact]
     public void OrdinaryProgram_IsPermitted() =>
