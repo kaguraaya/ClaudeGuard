@@ -1,12 +1,20 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
 using Xunit;
 
 
 namespace ClaudeGuard.Wfp.IntegrationTests;
+
+internal static partial class NativeTestMethods
+{
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CreateHardLink(string fileName, string existingFileName, nint securityAttributes);
+}
 
 /// <summary>Result line printed by ClaudeGuard.TestProbe.</summary>
 public sealed record ProbeResult(string Op, bool Ok, string? SocketError, long Ms)

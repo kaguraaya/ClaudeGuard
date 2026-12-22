@@ -22,6 +22,7 @@ public sealed class AppEgressPolicyTests : IDisposable
         _engine = WfpEngine.Open("ClaudeGuard integration tests", dynamic: false);
 
         // Start from a clean slate even if an earlier run crashed mid-test.
+        AppEgressPolicy.RemoveAll(_engine, ForeignKeys);
         AppEgressPolicy.RemoveAll(_engine, _keys);
         AppEgressPolicy.EnsureBaseObjects(_engine, _keys);
     }
@@ -35,6 +36,7 @@ public sealed class AppEgressPolicyTests : IDisposable
             return;
         }
 
+        AppEgressPolicy.RemoveAll(_engine, ForeignKeys);
         AppEgressPolicy.RemoveAll(_engine, _keys);
         _engine.Dispose();
     }
@@ -213,6 +215,108 @@ public sealed class AppEgressPolicyTests : IDisposable
         Assert.True(Engine.AddProvider(_keys.Provider, "probe", "probe", persistent: false));
         Engine.DeleteProvider(_keys.Provider);
         AppEgressPolicy.EnsureBaseObjects(Engine, _keys);
+    }
+
+    [Fact]
+    public void HardBlock_IsNotOverriddenByHardPermitInLowerWeightSublayer()
+    {
+        using var echo = new EchoServer(IPAddress.Loopback);
+        AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);
+
+        // Stand-in for another product's policy: its own provider and a lower-weight
+        // sublayer with a hard permit for the same app.
+        var foreign = ForeignKeys;
+        Engine.AddProvider(foreign.Provider, foreign.DisplayName, "test", persistent: false);
+        Engine.AddSublayer(foreign.Sublayer, foreign.Provider, foreign.DisplayName, "test", 0x1000, persistent: false);
+        AddForeignHardPermit(foreign);
+
+        var r = Environment2.Tcp(echo.EndPoint);
+        Environment2.Observe(nameof(HardBlock_IsNotOverriddenByHardPermitInLowerWeightSublayer), "connect", r);
+        Assert.False(r.Ok, "a lower-weight sublayer's hard permit overrode our hard block");
+    }
+
+    [Fact]
+    public void Observation_HardPermitInEqualWeightSublayer()
+    {
+        // Two sublayers with the same weight: WFP does not document their order. Recorded,
+        // not asserted, so the report can say what this Windows build does.
+        using var echo = new EchoServer(IPAddress.Loopback);
+        AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);
+
+        var foreign = ForeignKeys;
+        Engine.AddProvider(foreign.Provider, foreign.DisplayName, "test", persistent: false);
+        Engine.AddSublayer(foreign.Sublayer, foreign.Provider, foreign.DisplayName, "test", AppEgressPolicy.SublayerWeight, persistent: false);
+        AddForeignHardPermit(foreign);
+
+        var r = Environment2.Tcp(echo.EndPoint);
+        Environment2.Observe(nameof(Observation_HardPermitInEqualWeightSublayer), "connect", r);
+    }
+
+    [Fact]
+    public void Observation_AppIdentityOfLinkedExecutables()
+    {
+        // Which path does WFP see when an executable is started through a symbolic link
+        // or a hard link? Decides how versioned install paths must be handled.
+        using var echo = new EchoServer(IPAddress.Loopback);
+        var dir = Path.GetDirectoryName(_probe)!;
+        var symlink = Path.Combine(dir, "cg-symlinked-probe.exe");
+        var hardlink = Path.Combine(dir, "cg-hardlinked-probe.exe");
+        File.Delete(symlink);
+        File.Delete(hardlink);
+        File.CreateSymbolicLink(symlink, _probe);
+        Assert.True(NativeTestMethods.CreateHardLink(hardlink, _probe, 0), "CreateHardLink failed");
+
+        try
+        {
+            // Only the real file's path is blocked.
+            AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);
+            var viaSymlink = Run(symlink, echo);
+            var viaHardlink = Run(hardlink, echo);
+            Environment2.Observe(nameof(Observation_AppIdentityOfLinkedExecutables), "blockTargetOnly.viaSymlink", viaSymlink);
+            Environment2.Observe(nameof(Observation_AppIdentityOfLinkedExecutables), "blockTargetOnly.viaHardlink", viaHardlink);
+            Environment2.Observe(nameof(Observation_AppIdentityOfLinkedExecutables), "appId.symlink", System.Text.Encoding.Unicode.GetString(WfpEngine.GetAppId(symlink)).TrimEnd('\0'));
+
+            // Only the link paths are blocked.
+            AppEgressPolicy.RemoveAppBlock(Engine, _keys, _probe);
+            AppEgressPolicy.EnsureAppBlocked(Engine, _keys, symlink);
+            AppEgressPolicy.EnsureAppBlocked(Engine, _keys, hardlink);
+            Environment2.Observe(nameof(Observation_AppIdentityOfLinkedExecutables), "blockLinksOnly.viaSymlink", Run(symlink, echo));
+            Environment2.Observe(nameof(Observation_AppIdentityOfLinkedExecutables), "blockLinksOnly.viaHardlink", Run(hardlink, echo));
+            Environment2.Observe(nameof(Observation_AppIdentityOfLinkedExecutables), "blockLinksOnly.direct", Environment2.Tcp(echo.EndPoint));
+        }
+        finally
+        {
+            File.Delete(symlink);
+            File.Delete(hardlink);
+        }
+    }
+
+    private static WfpPolicyKeys ForeignKeys { get; } = new(
+        new Guid("d1f0a6c2-58e3-4b7a-a1c4-9e2b7f3d6a20"),
+        new Guid("d1f0a6c2-58e3-4b7a-a1c4-9e2b7f3d6a21"),
+        "ClaudeGuard test (foreign product)");
+
+    private void AddForeignHardPermit(WfpPolicyKeys foreign)
+    {
+        var appId = WfpEngine.GetAppId(_probe);
+        Engine.AddFilter(new WfpFilterSpec(Guid.NewGuid(), "foreign hard permit", WfpLayer.AleAuthConnectV4,
+            foreign.Provider, foreign.Sublayer, WfpAction.Permit, 15, WfpFilterOptions.ClearActionRight, [WfpCondition.AppId(appId)]));
+    }
+
+    private static object Run(string exe, EchoServer echo)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in new[] { "tcp", echo.EndPoint.Address.ToString(), echo.EndPoint.Port.ToString(), "3000" })
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEnd();
+        var stderr = p.StandardError.ReadToEnd();
+        p.WaitForExit(20_000);
+        var line = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+        return line is not null && line.StartsWith('{') ? ProbeResult.Parse(line) : new { ran = false, exitCode = p.ExitCode, stderr };
     }
 
     [Fact]
