@@ -1,0 +1,163 @@
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using ClaudeGuard.Wfp;
+using ClaudeGuard.Wfp.Native;
+using Xunit;
+
+namespace ClaudeGuard.Tests;
+
+/// <summary>
+/// Checks the parts of the WFP wrapper that do not need Windows: native struct layout
+/// (64-bit), condition encoding and deterministic filter keys.
+/// </summary>
+public unsafe class WfpInteropTests
+{
+    [Fact]
+    public void StructSizes_Match64BitWindowsHeaders()
+    {
+        Assert.Equal(8, IntPtr.Size);
+        Assert.Equal(16, Unsafe.SizeOf<FWPM_DISPLAY_DATA0>());
+        Assert.Equal(16, Unsafe.SizeOf<FWP_BYTE_BLOB>());
+        Assert.Equal(16, Unsafe.SizeOf<FWP_VALUE0>());
+        Assert.Equal(40, Unsafe.SizeOf<FWPM_FILTER_CONDITION0>());
+        Assert.Equal(20, Unsafe.SizeOf<FWPM_ACTION0>());
+        Assert.Equal(200, Unsafe.SizeOf<FWPM_FILTER0>());
+        Assert.Equal(72, Unsafe.SizeOf<FWPM_SESSION0>());
+        Assert.Equal(72, Unsafe.SizeOf<FWPM_SUBLAYER0>());
+        Assert.Equal(64, Unsafe.SizeOf<FWPM_PROVIDER0>());
+        Assert.Equal(72, Unsafe.SizeOf<FWPM_FILTER_ENUM_TEMPLATE0>());
+    }
+
+    [Fact]
+    public void SequentialStructOffsets_MatchHeaders()
+    {
+        Assert.Equal(8, Marshal.OffsetOf<FWP_BYTE_BLOB>(nameof(FWP_BYTE_BLOB.data)).ToInt32());
+        Assert.Equal(8, Marshal.OffsetOf<FWP_VALUE0>(nameof(FWP_VALUE0.value)).ToInt32());
+        Assert.Equal(16, Marshal.OffsetOf<FWPM_FILTER_CONDITION0>(nameof(FWPM_FILTER_CONDITION0.matchType)).ToInt32());
+        Assert.Equal(24, Marshal.OffsetOf<FWPM_FILTER_CONDITION0>(nameof(FWPM_FILTER_CONDITION0.conditionValue)).ToInt32());
+        Assert.Equal(4, Marshal.OffsetOf<FWPM_ACTION0>(nameof(FWPM_ACTION0.filterType)).ToInt32());
+    }
+
+    [Fact]
+    public void Ipv4Address_IsEncodedInHostOrderInline()
+    {
+        var c = EncodeOne(WfpCondition.RemoteAddress(IPAddress.Loopback), WfpLayer.AleAuthConnectV4, out var arena);
+        using (arena)
+        {
+            Assert.Equal(FwpGuids.ConditionIpRemoteAddress, c.fieldKey);
+            Assert.Equal(FwpDataType.UInt32, c.conditionValue.type);
+            Assert.Equal(0x7F000001UL, c.conditionValue.value);
+        }
+    }
+
+    [Fact]
+    public void Ipv6Address_IsEncodedAsPointerTo16NetworkOrderBytes()
+    {
+        var c = EncodeOne(WfpCondition.RemoteAddress(IPAddress.IPv6Loopback), WfpLayer.AleAuthConnectV6, out var arena);
+        using (arena)
+        {
+            Assert.Equal(FwpDataType.ByteArray16, c.conditionValue.type);
+            var bytes = new ReadOnlySpan<byte>((void*)c.conditionValue.value, 16).ToArray();
+            Assert.Equal(IPAddress.IPv6Loopback.GetAddressBytes(), bytes);
+        }
+    }
+
+    [Fact]
+    public void AddressFamily_MustMatchLayer()
+    {
+        Assert.Throws<ArgumentException>(() =>
+        {
+            EncodeOne(WfpCondition.RemoteAddress(IPAddress.IPv6Loopback), WfpLayer.AleAuthConnectV4, out var arena);
+            arena.Dispose();
+        });
+    }
+
+    [Fact]
+    public void PortAndProtocol_AreInline()
+    {
+        var port = EncodeOne(WfpCondition.RemotePort(7897), WfpLayer.AleAuthConnectV4, out var a1);
+        var proto = EncodeOne(WfpCondition.Protocol(System.Net.Sockets.ProtocolType.Tcp), WfpLayer.AleAuthConnectV4, out var a2);
+        using (a1)
+        using (a2)
+        {
+            Assert.Equal(FwpDataType.UInt16, port.conditionValue.type);
+            Assert.Equal(7897UL, port.conditionValue.value);
+            Assert.Equal(FwpDataType.UInt8, proto.conditionValue.type);
+            Assert.Equal(6UL, proto.conditionValue.value);
+        }
+    }
+
+    [Fact]
+    public void InterfaceLuid_IsEncodedAsPointerToUInt64()
+    {
+        var c = EncodeOne(WfpCondition.LocalInterface(0x0006_0000_0100_0000UL), WfpLayer.AleAuthConnectV4, out var arena);
+        using (arena)
+        {
+            Assert.Equal(FwpGuids.ConditionIpLocalInterface, c.fieldKey);
+            Assert.Equal(FwpDataType.UInt64, c.conditionValue.type);
+            Assert.Equal(0x0006_0000_0100_0000UL, *(ulong*)c.conditionValue.value);
+        }
+    }
+
+    [Fact]
+    public void AppId_IsEncodedAsByteBlob()
+    {
+        var appId = System.Text.Encoding.Unicode.GetBytes("\\device\\harddiskvolume3\\x\\claude.exe\0");
+        var c = EncodeOne(WfpCondition.AppId(appId), WfpLayer.AleAuthConnectV6, out var arena);
+        using (arena)
+        {
+            Assert.Equal(FwpGuids.ConditionAleAppId, c.fieldKey);
+            Assert.Equal(FwpDataType.ByteBlob, c.conditionValue.type);
+            var blob = (FWP_BYTE_BLOB*)c.conditionValue.value;
+            Assert.Equal((uint)appId.Length, blob->size);
+            Assert.Equal(appId, new ReadOnlySpan<byte>(blob->data, appId.Length).ToArray());
+        }
+    }
+
+    [Fact]
+    public void DeterministicGuid_IsStableVersion8AndInputSensitive()
+    {
+        var ns = new Guid("43951802-eb82-4b39-bd6a-05d5c05f40f1");
+        var a = DeterministicGuid.Create(ns, "a");
+        Assert.Equal(a, DeterministicGuid.Create(ns, "a"));
+        Assert.NotEqual(a, DeterministicGuid.Create(ns, "b"));
+        Assert.NotEqual(a, DeterministicGuid.Create(Guid.NewGuid(), "a"));
+        Assert.Equal(8, a.Version);
+        Assert.Equal('8', a.ToString()[14]);
+    }
+
+    [Fact]
+    public void BlockFilterKey_IgnoresPathCaseAndDiffersPerLayerAndPolicy()
+    {
+        var keys = WfpPolicyKeys.CreateRandom("t");
+        var v4 = AppEgressPolicy.BlockFilterKey(keys, "/opt/claude/claude.exe", WfpLayer.AleAuthConnectV4);
+        Assert.Equal(v4, AppEgressPolicy.BlockFilterKey(keys, "/OPT/Claude/CLAUDE.EXE", WfpLayer.AleAuthConnectV4));
+        Assert.NotEqual(v4, AppEgressPolicy.BlockFilterKey(keys, "/opt/claude/claude.exe", WfpLayer.AleAuthConnectV6));
+        Assert.NotEqual(v4, AppEgressPolicy.BlockFilterKey(WfpPolicyKeys.CreateRandom("t"), "/opt/claude/claude.exe", WfpLayer.AleAuthConnectV4));
+    }
+
+    [Fact]
+    public void ProductionKeys_AreFixedAndDistinct()
+    {
+        Assert.Equal(new Guid("5bc8688b-6840-4e71-99a6-8af204c23dcd"), WfpPolicyKeys.Production.Provider);
+        Assert.NotEqual(WfpPolicyKeys.Production.Provider, WfpPolicyKeys.Production.Sublayer);
+    }
+
+    private static FWPM_FILTER_CONDITION0 EncodeOne(WfpCondition condition, WfpLayer layer, out NativeArena arena)
+    {
+        arena = new NativeArena(4096);
+        var c = arena.Alloc<FWPM_FILTER_CONDITION0>();
+        try
+        {
+            WfpEngine.Encode(condition, layer, c, arena);
+        }
+        catch
+        {
+            arena.Dispose();
+            throw;
+        }
+
+        return *c;
+    }
+}

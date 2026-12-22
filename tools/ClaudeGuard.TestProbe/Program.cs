@@ -1,0 +1,157 @@
+// ClaudeGuard.TestProbe - makes test connections and reports the outcome as JSON.
+//
+//   tcp  <ip> <port> [timeoutMs]   connect once; exit 0 if connected, 1 if not
+//   udp  <ip> <port>               send one datagram; exit 0 if the send succeeded
+//   hold <ip> <port>               connect, then for each stdin line "ping" send 4 bytes
+//                                  and wait (2 s) for them to be echoed; "quit" exits
+//   hold-permit <provider> <sublayer> <appPath> <port>
+//                                  open a dynamic WFP session, permit <appPath> to reach
+//                                  loopback <port>, print one line, then wait forever.
+//                                  Tests kill it to simulate the service crashing.
+//
+// Output is one JSON object per line: {"op":..,"ok":..,"socketError":..,"ms":..}.
+// socketError is the WinSock error name (e.g. AccessDenied when WFP blocks a connect).
+
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using ClaudeGuard.Wfp;
+
+if (args.Length == 5 && args[0] == "hold-permit")
+{
+    var keys = new WfpPolicyKeys(Guid.Parse(args[1]), Guid.Parse(args[2]), "ClaudeGuard test");
+    var engine = WfpEngine.Open("ClaudeGuard test permit holder", dynamic: true);
+    var permits = AppEgressPolicy.PermitLoopbackProxy(engine, keys, args[3], ushort.Parse(args[4]));
+    Console.WriteLine($"{{\"op\":\"permit\",\"ok\":true,\"count\":{permits.Count}}}");
+    Console.Out.Flush();
+    Thread.Sleep(Timeout.Infinite);
+    GC.KeepAlive(engine);
+    return 0;
+}
+
+if (args.Length < 3 || !IPAddress.TryParse(args[1], out var ip) || !ushort.TryParse(args[2], out var port))
+{
+    Console.Error.WriteLine("usage: ClaudeGuard.TestProbe tcp|udp|hold <ip> <port> [timeoutMs]");
+    return 64;
+}
+
+var endpoint = new IPEndPoint(ip, port);
+var timeoutMs = args.Length > 3 && int.TryParse(args[3], out var t) ? t : 3000;
+
+switch (args[0])
+{
+    case "tcp":
+    {
+        var (ok, error, ms) = await ConnectAsync(endpoint, timeoutMs);
+        Report("tcp", ok, error, ms);
+        return ok ? 0 : 1;
+    }
+
+    case "udp":
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var udp = new Socket(ip.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            udp.SendTo([1, 2, 3, 4], endpoint);
+            Report("udp", true, null, sw.ElapsedMilliseconds);
+            return 0;
+        }
+        catch (SocketException ex)
+        {
+            Report("udp", false, ex.SocketErrorCode.ToString(), sw.ElapsedMilliseconds);
+            return 1;
+        }
+    }
+
+    case "hold":
+    {
+        using var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var cts = new CancellationTokenSource(timeoutMs);
+            await socket.ConnectAsync(endpoint, cts.Token);
+            Report("connect", true, null, sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            Report("connect", false, ErrorName(ex), sw.ElapsedMilliseconds);
+            return 1;
+        }
+
+        while (Console.ReadLine() is { } line)
+        {
+            if (line == "quit")
+            {
+                return 0;
+            }
+
+            if (line != "ping")
+            {
+                continue;
+            }
+
+            sw.Restart();
+            try
+            {
+                using var cts = new CancellationTokenSource(2000);
+                await socket.SendAsync(new byte[] { 0xC0, 0xDE, 0x00, 0x01 }, SocketFlags.None, cts.Token);
+                var buffer = new byte[4];
+                var read = 0;
+                while (read < 4)
+                {
+                    var n = await socket.ReceiveAsync(buffer.AsMemory(read), SocketFlags.None, cts.Token);
+                    if (n == 0)
+                    {
+                        throw new SocketException((int)SocketError.ConnectionReset);
+                    }
+
+                    read += n;
+                }
+
+                Report("ping", true, null, sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                Report("ping", false, ErrorName(ex), sw.ElapsedMilliseconds);
+            }
+        }
+
+        return 0;
+    }
+
+    default:
+        Console.Error.WriteLine($"unknown op '{args[0]}'");
+        return 64;
+}
+
+static async Task<(bool Ok, string? Error, long Ms)> ConnectAsync(IPEndPoint endpoint, int timeoutMs)
+{
+    var sw = Stopwatch.StartNew();
+    using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+    try
+    {
+        using var cts = new CancellationTokenSource(timeoutMs);
+        await socket.ConnectAsync(endpoint, cts.Token);
+        return (true, null, sw.ElapsedMilliseconds);
+    }
+    catch (Exception ex)
+    {
+        return (false, ErrorName(ex), sw.ElapsedMilliseconds);
+    }
+}
+
+static string ErrorName(Exception ex) => ex switch
+{
+    SocketException se => se.SocketErrorCode.ToString(),
+    OperationCanceledException => "Timeout",
+    _ => ex.GetType().Name,
+};
+
+static void Report(string op, bool ok, string? error, long ms)
+{
+    var err = error is null ? "null" : $"\"{error}\"";
+    Console.WriteLine($"{{\"op\":\"{op}\",\"ok\":{(ok ? "true" : "false")},\"socketError\":{err},\"ms\":{ms}}}");
+    Console.Out.Flush();
+}

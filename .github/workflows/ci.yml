@@ -48,8 +48,16 @@ jobs:
         run: dotnet restore ClaudeGuard.sln
       - name: Build (warnings are errors)
         run: dotnet build ClaudeGuard.sln -c Release --no-restore -warnaserror
-      - name: Test
+      - name: Test (unit + real WFP integration tests)
+        env:
+          # The runner is elevated, so WFP tests must run here: a skip is a failure.
+          CLAUDEGUARD_REQUIRE_WFP: "1"
+          CLAUDEGUARD_OBSERVATIONS: ${{ github.workspace }}/TestResults/wfp-observations.jsonl
         run: dotnet test --solution ClaudeGuard.sln -c Release --no-build --report-xunit-trx --results-directory TestResults
+      - name: Show WFP observations
+        if: always()
+        shell: pwsh
+        run: if (Test-Path TestResults/wfp-observations.jsonl) { Get-Content TestResults/wfp-observations.jsonl }
       - name: Vulnerable package scan
         shell: pwsh
         run: |

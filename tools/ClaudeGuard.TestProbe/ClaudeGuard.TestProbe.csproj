@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stand-in for a protected application in tests: a separate executable (so it has its
+    own WFP app identity) that makes one kind of connection and prints the outcome as a
+    single JSON line. Never talks to anything but the address it is given.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Only for the hold-permit mode, which plays the part of a crashing service. -->
+    <ProjectReference Include="..\..\src\ClaudeGuard.Wfp\ClaudeGuard.Wfp.csproj" />
+  </ItemGroup>
+
+</Project>
