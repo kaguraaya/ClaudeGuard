@@ -106,3 +106,13 @@ internal static class WfpLayerExtensions
     public static AddressFamily Family(this WfpLayer layer) =>
         layer == WfpLayer.AleAuthConnectV4 ? AddressFamily.InterNetwork : AddressFamily.InterNetworkV6;
 }
+
+/// <summary>A network path ClaudeGuard has verified and may let protected apps use.</summary>
+public abstract record VerifiedPath
+{
+    /// <summary>A local proxy listening on loopback (TCP 127.0.0.1 / ::1, this port).</summary>
+    public sealed record LoopbackProxy(ushort Port) : VerifiedPath;
+
+    /// <summary>Traffic leaving through one interface, e.g. the proxy client's TUN adapter.</summary>
+    public sealed record Interface(ulong Luid) : VerifiedPath;
+}

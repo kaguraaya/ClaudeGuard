@@ -228,6 +228,12 @@ internal static unsafe partial class FwpNative
     public static partial uint FwpmProviderDeleteByKey0(nint engineHandle, Guid* key);
 
     [LibraryImport(Fwpuclnt)]
+    public static partial uint FwpmProviderGetByKey0(nint engineHandle, Guid* key, FWPM_PROVIDER0** provider);
+
+    [LibraryImport(Fwpuclnt)]
+    public static partial uint FwpmSubLayerGetByKey0(nint engineHandle, Guid* key, FWPM_SUBLAYER0** subLayer);
+
+    [LibraryImport(Fwpuclnt)]
     public static partial uint FwpmSubLayerAdd0(nint engineHandle, FWPM_SUBLAYER0* subLayer, void* sd);
 
     [LibraryImport(Fwpuclnt)]

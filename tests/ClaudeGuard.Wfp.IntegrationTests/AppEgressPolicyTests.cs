@@ -6,10 +6,9 @@ namespace ClaudeGuard.Wfp.IntegrationTests;
 
 /// <summary>
 /// v0.1 M1 prototype checks for the "persistent block + dynamic permit" design, run
-/// against the real Base Filtering Engine with real connections. All tests live in this
-/// one class on purpose: xUnit runs the tests of a class one after another, and they
-/// share the machine-wide filter table.
+/// against the real Base Filtering Engine with real connections.
 /// </summary>
+[Collection(WfpCollection.Name)]
 public sealed class AppEgressPolicyTests : IDisposable
 {
     private readonly WfpPolicyKeys _keys = WfpPolicyKeys.Test;

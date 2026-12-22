@@ -187,6 +187,44 @@ public sealed unsafe class WfpEngine : IDisposable
         }
     }
 
+    /// <summary>True if a provider with this key exists.</summary>
+    public bool ProviderExists(Guid key)
+    {
+        FWPM_PROVIDER0* p = null;
+        lock (_gate)
+        {
+            var result = FwpNative.FwpmProviderGetByKey0(Handle, &key, &p);
+            if (result is FwpErrors.ProviderNotFound or FwpErrors.NotFound)
+            {
+                return false;
+            }
+
+            WfpException.ThrowIfFailed(result, "FwpmProviderGetByKey0");
+        }
+
+        FwpNative.FwpmFreeMemory0((void**)&p);
+        return true;
+    }
+
+    /// <summary>True if a sublayer with this key exists.</summary>
+    public bool SublayerExists(Guid key)
+    {
+        FWPM_SUBLAYER0* s = null;
+        lock (_gate)
+        {
+            var result = FwpNative.FwpmSubLayerGetByKey0(Handle, &key, &s);
+            if (result is FwpErrors.SublayerNotFound or FwpErrors.NotFound)
+            {
+                return false;
+            }
+
+            WfpException.ThrowIfFailed(result, "FwpmSubLayerGetByKey0");
+        }
+
+        FwpNative.FwpmFreeMemory0((void**)&s);
+        return true;
+    }
+
     /// <summary>Queries BFE for one filter by key. Null if it does not exist.</summary>
     public WfpFilterInfo? GetFilter(Guid key)
     {

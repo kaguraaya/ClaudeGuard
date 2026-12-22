@@ -16,6 +16,16 @@ internal static partial class NativeTestMethods
     public static partial bool CreateHardLink(string fileName, string existingFileName, nint securityAttributes);
 }
 
+/// <summary>
+/// Every WFP test class joins this collection so they run one at a time: they share the
+/// machine-wide filter table and the same probe executable.
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class WfpCollection
+{
+    public const string Name = "WFP (serial)";
+}
+
 /// <summary>Result line printed by ClaudeGuard.TestProbe.</summary>
 public sealed record ProbeResult(string Op, bool Ok, string? SocketError, long Ms)
 {

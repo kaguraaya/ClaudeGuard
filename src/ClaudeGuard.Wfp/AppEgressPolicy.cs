@@ -47,22 +47,105 @@ public static class AppEgressPolicy
 
     private static readonly Guid BlockKeyNamespace = new("43951802-eb82-4b39-bd6a-05d5c05f40f1");
 
-    private static readonly WfpLayer[] Layers = [WfpLayer.AleAuthConnectV4, WfpLayer.AleAuthConnectV6];
+    internal static readonly WfpLayer[] Layers = [WfpLayer.AleAuthConnectV4, WfpLayer.AleAuthConnectV6];
 
     /// <summary>Creates the persistent provider and sublayer if missing. Static session only.</summary>
     public static void EnsureBaseObjects(WfpEngine engine, WfpPolicyKeys keys)
     {
         RequireStatic(engine);
+        if (engine.ProviderExists(keys.Provider) && engine.SublayerExists(keys.Sublayer))
+        {
+            return;
+        }
+
         engine.Transaction(() =>
         {
-            engine.AddProvider(keys.Provider, keys.DisplayName, $"{keys.DisplayName} per-application egress policy", persistent: true);
-            engine.AddSublayer(keys.Sublayer, keys.Provider, $"{keys.DisplayName} filters", "Per-application block and verified-path permits", SublayerWeight, persistent: true);
+            if (!engine.ProviderExists(keys.Provider))
+            {
+                engine.AddProvider(keys.Provider, keys.DisplayName, $"{keys.DisplayName} per-application egress policy", persistent: true);
+            }
+
+            if (!engine.SublayerExists(keys.Sublayer))
+            {
+                engine.AddSublayer(keys.Sublayer, keys.Provider, $"{keys.DisplayName} filters", "Per-application block and verified-path permits", SublayerWeight, persistent: true);
+            }
         });
     }
 
     /// <summary>The fixed key of the Block filter for an app at a layer.</summary>
     public static Guid BlockFilterKey(WfpPolicyKeys keys, string executablePath, WfpLayer layer) =>
         DeterministicGuid.Create(BlockKeyNamespace, $"{keys.Provider:N}|{layer}|{NormalizePath(executablePath)}");
+
+    /// <summary>The persistent Block specs for an app (IPv4 and IPv6). Pure; no BFE access.</summary>
+    public static IReadOnlyList<WfpFilterSpec> BlockSpecs(WfpPolicyKeys keys, string executablePath, byte[] appId)
+    {
+        var specs = new List<WfpFilterSpec>(Layers.Length);
+        foreach (var layer in Layers)
+        {
+            specs.Add(new WfpFilterSpec(
+                BlockFilterKey(keys, executablePath, layer),
+                $"{keys.DisplayName}: block {Path.GetFileName(executablePath)} ({LayerLabel(layer)})",
+                layer,
+                keys.Provider,
+                keys.Sublayer,
+                WfpAction.Block,
+                BlockWeight,
+                WfpFilterOptions.Persistent | WfpFilterOptions.ClearActionRight,
+                [WfpCondition.AppId(appId)],
+                executablePath));
+        }
+
+        return specs;
+    }
+
+    /// <summary>Permit specs for one app through one verified path. Pure; no BFE access.</summary>
+    public static IReadOnlyList<WfpFilterSpec> PermitSpecs(WfpPolicyKeys keys, string executablePath, byte[] appId, VerifiedPath path, string tag)
+    {
+        var specs = new List<WfpFilterSpec>(Layers.Length);
+        foreach (var layer in Layers)
+        {
+            IReadOnlyList<WfpCondition> conditions;
+            string label;
+            switch (path)
+            {
+                case VerifiedPath.LoopbackProxy proxy:
+                {
+                    var loopback = layer == WfpLayer.AleAuthConnectV4 ? IPAddress.Loopback : IPAddress.IPv6Loopback;
+                    conditions =
+                    [
+                        WfpCondition.AppId(appId),
+                        WfpCondition.RemoteAddress(loopback),
+                        WfpCondition.RemotePort(proxy.Port),
+                        WfpCondition.Protocol(ProtocolType.Tcp),
+                    ];
+                    label = $"-> {loopback}:{proxy.Port}";
+                    break;
+                }
+
+                case VerifiedPath.Interface iface:
+                    conditions = [WfpCondition.AppId(appId), WfpCondition.LocalInterface(iface.Luid)];
+                    label = $"via interface {iface.Luid:X} ({LayerLabel(layer)})";
+                    break;
+
+                default:
+                    throw new NotSupportedException(path.GetType().Name);
+            }
+
+            specs.Add(new WfpFilterSpec(
+                Guid.NewGuid(),
+                $"{keys.DisplayName}: permit {Path.GetFileName(executablePath)} {label}",
+                layer,
+                keys.Provider,
+                keys.Sublayer,
+                WfpAction.Permit,
+                PermitWeight,
+                WfpFilterOptions.None,
+                conditions,
+                $"{tag} {executablePath}"));
+        }
+
+        return specs;
+    }
 
     /// <summary>
     /// Ensures the persistent Block filters for an app exist (IPv4 and IPv6). Adds only
@@ -71,30 +154,17 @@ public static class AppEgressPolicy
     public static int EnsureAppBlocked(WfpEngine engine, WfpPolicyKeys keys, string executablePath)
     {
         RequireStatic(engine);
-        var appId = WfpEngine.GetAppId(executablePath);
+        var specs = BlockSpecs(keys, executablePath, WfpEngine.GetAppId(executablePath));
         var added = 0;
         engine.Transaction(() =>
         {
-            foreach (var layer in Layers)
+            foreach (var spec in specs)
             {
-                var key = BlockFilterKey(keys, executablePath, layer);
-                if (engine.GetFilter(key) is not null)
+                if (engine.GetFilter(spec.Key) is null)
                 {
-                    continue;
+                    engine.AddFilter(spec);
+                    added++;
                 }
-
-                engine.AddFilter(new WfpFilterSpec(
-                    key,
-                    $"{keys.DisplayName}: block {Path.GetFileName(executablePath)} ({LayerLabel(layer)})",
-                    layer,
-                    keys.Provider,
-                    keys.Sublayer,
-                    WfpAction.Block,
-                    BlockWeight,
-                    WfpFilterOptions.Persistent | WfpFilterOptions.ClearActionRight,
-                    [WfpCondition.AppId(appId)],
-                    executablePath));
-                added++;
             }
         });
         return added;
@@ -121,68 +191,28 @@ public static class AppEgressPolicy
     /// Permits an app to reach a loopback proxy port (TCP, 127.0.0.1 and ::1). Dynamic
     /// session only. Returns the keys added.
     /// </summary>
-    public static IReadOnlyList<Guid> PermitLoopbackProxy(WfpEngine dynamicEngine, WfpPolicyKeys keys, string executablePath, ushort port)
-    {
-        RequireDynamic(dynamicEngine);
-        var appId = WfpEngine.GetAppId(executablePath);
-        var added = new List<Guid>(2);
-        dynamicEngine.Transaction(() =>
-        {
-            foreach (var layer in Layers)
-            {
-                var loopback = layer == WfpLayer.AleAuthConnectV4 ? IPAddress.Loopback : IPAddress.IPv6Loopback;
-                var key = Guid.NewGuid();
-                dynamicEngine.AddFilter(new WfpFilterSpec(
-                    key,
-                    $"{keys.DisplayName}: permit {Path.GetFileName(executablePath)} -> {loopback}:{port}",
-                    layer,
-                    keys.Provider,
-                    keys.Sublayer,
-                    WfpAction.Permit,
-                    PermitWeight,
-                    WfpFilterOptions.None,
-                    [
-                        WfpCondition.AppId(appId),
-                        WfpCondition.RemoteAddress(loopback),
-                        WfpCondition.RemotePort(port),
-                        WfpCondition.Protocol(ProtocolType.Tcp),
-                    ],
-                    executablePath));
-                added.Add(key);
-            }
-        });
-        return added;
-    }
+    public static IReadOnlyList<Guid> PermitLoopbackProxy(WfpEngine dynamicEngine, WfpPolicyKeys keys, string executablePath, ushort port) =>
+        AddPermits(dynamicEngine, keys, executablePath, new VerifiedPath.LoopbackProxy(port));
 
     /// <summary>
     /// Permits an app's traffic that leaves through one interface (the verified TUN).
     /// Dynamic session only. Returns the keys added.
     /// </summary>
-    public static IReadOnlyList<Guid> PermitInterface(WfpEngine dynamicEngine, WfpPolicyKeys keys, string executablePath, ulong interfaceLuid)
+    public static IReadOnlyList<Guid> PermitInterface(WfpEngine dynamicEngine, WfpPolicyKeys keys, string executablePath, ulong interfaceLuid) =>
+        AddPermits(dynamicEngine, keys, executablePath, new VerifiedPath.Interface(interfaceLuid));
+
+    private static IReadOnlyList<Guid> AddPermits(WfpEngine dynamicEngine, WfpPolicyKeys keys, string executablePath, VerifiedPath path)
     {
         RequireDynamic(dynamicEngine);
-        var appId = WfpEngine.GetAppId(executablePath);
-        var added = new List<Guid>(2);
+        var specs = PermitSpecs(keys, executablePath, WfpEngine.GetAppId(executablePath), path, "manual");
         dynamicEngine.Transaction(() =>
         {
-            foreach (var layer in Layers)
+            foreach (var spec in specs)
             {
-                var key = Guid.NewGuid();
-                dynamicEngine.AddFilter(new WfpFilterSpec(
-                    key,
-                    $"{keys.DisplayName}: permit {Path.GetFileName(executablePath)} via interface {interfaceLuid:X} ({LayerLabel(layer)})",
-                    layer,
-                    keys.Provider,
-                    keys.Sublayer,
-                    WfpAction.Permit,
-                    PermitWeight,
-                    WfpFilterOptions.None,
-                    [WfpCondition.AppId(appId), WfpCondition.LocalInterface(interfaceLuid)],
-                    executablePath));
-                added.Add(key);
+                dynamicEngine.AddFilter(spec);
             }
         });
-        return added;
+        return specs.Select(s => s.Key).ToList();
     }
 
     /// <summary>Every filter this policy owns, as BFE reports it right now.</summary>
@@ -224,7 +254,7 @@ public static class AppEgressPolicy
 
     private static string LayerLabel(WfpLayer layer) => layer == WfpLayer.AleAuthConnectV4 ? "IPv4" : "IPv6";
 
-    private static void RequireStatic(WfpEngine engine)
+    internal static void RequireStatic(WfpEngine engine)
     {
         if (engine.IsDynamic)
         {
@@ -232,7 +262,7 @@ public static class AppEgressPolicy
         }
     }
 
-    private static void RequireDynamic(WfpEngine engine)
+    internal static void RequireDynamic(WfpEngine engine)
     {
         if (!engine.IsDynamic)
         {

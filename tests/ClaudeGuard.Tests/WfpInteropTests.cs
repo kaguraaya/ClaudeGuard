@@ -171,3 +171,66 @@ public unsafe class WfpInteropTests
         return *c;
     }
 }
+
+/// <summary>The pure filter-spec builders behind the enforcement backend.</summary>
+public class AppEgressPolicySpecTests
+{
+    private static readonly byte[] AppId = System.Text.Encoding.Unicode.GetBytes("\\device\\x\\claude.exe\0");
+    private readonly WfpPolicyKeys _keys = WfpPolicyKeys.CreateRandom("t");
+
+    [Fact]
+    public void BlockSpecs_ArePersistentHardLowestWeightOnBothLayers()
+    {
+        var specs = AppEgressPolicy.BlockSpecs(_keys, "/opt/claude.exe", AppId);
+        Assert.Equal([WfpLayer.AleAuthConnectV4, WfpLayer.AleAuthConnectV6], specs.Select(s => s.Layer));
+        Assert.All(specs, s =>
+        {
+            Assert.Equal(WfpAction.Block, s.Action);
+            Assert.Equal(AppEgressPolicy.BlockWeight, s.Weight);
+            Assert.Equal(WfpFilterOptions.Persistent | WfpFilterOptions.ClearActionRight, s.Options);
+            Assert.Equal(_keys.Provider, s.Provider);
+            Assert.Equal(_keys.Sublayer, s.Sublayer);
+            var app = Assert.IsType<AppIdCondition>(Assert.Single(s.Conditions));
+            Assert.Equal(AppId, app.Value);
+            Assert.Equal(AppEgressPolicy.BlockFilterKey(_keys, "/opt/claude.exe", s.Layer), s.Key);
+        });
+    }
+
+    [Fact]
+    public void LoopbackPermit_IsDynamicTcpToLoopbackPortPerFamily()
+    {
+        var specs = AppEgressPolicy.PermitSpecs(_keys, "/opt/claude.exe", AppId, new VerifiedPath.LoopbackProxy(7897), "gen=3");
+        Assert.Equal(2, specs.Count);
+        Assert.All(specs, s =>
+        {
+            Assert.Equal(WfpAction.Permit, s.Action);
+            Assert.Equal(WfpFilterOptions.None, s.Options);
+            Assert.True(s.Weight > AppEgressPolicy.BlockWeight);
+            Assert.Contains(s.Conditions, c => c is RemotePortCondition { Port: 7897 });
+            Assert.Contains(s.Conditions, c => c is ProtocolCondition { Number: 6 });
+            Assert.Contains("gen=3", s.Description);
+        });
+        Assert.Contains(specs, s => s.Layer == WfpLayer.AleAuthConnectV4 && s.Conditions.OfType<RemoteAddressCondition>().Single().Address.Equals(IPAddress.Loopback));
+        Assert.Contains(specs, s => s.Layer == WfpLayer.AleAuthConnectV6 && s.Conditions.OfType<RemoteAddressCondition>().Single().Address.Equals(IPAddress.IPv6Loopback));
+    }
+
+    [Fact]
+    public void InterfacePermit_MatchesAppAndLuidOnly()
+    {
+        var specs = AppEgressPolicy.PermitSpecs(_keys, "/opt/claude.exe", AppId, new VerifiedPath.Interface(0x42), "gen=1");
+        Assert.All(specs, s =>
+        {
+            Assert.Equal(2, s.Conditions.Count);
+            Assert.Contains(s.Conditions, c => c is LocalInterfaceCondition { Luid: 0x42 });
+            Assert.Contains(s.Conditions, c => c is AppIdCondition);
+        });
+    }
+
+    [Fact]
+    public void PermitKeys_AreFreshEachTime()
+    {
+        var a = AppEgressPolicy.PermitSpecs(_keys, "/opt/claude.exe", AppId, new VerifiedPath.Interface(1), "g");
+        var b = AppEgressPolicy.PermitSpecs(_keys, "/opt/claude.exe", AppId, new VerifiedPath.Interface(1), "g");
+        Assert.Empty(a.Select(s => s.Key).Intersect(b.Select(s => s.Key)));
+    }
+}
