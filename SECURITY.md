@@ -7,6 +7,9 @@
 > architecture document lands. Known defects of this design are listed in
 > [CHANGELOG.md](CHANGELOG.md) (Unreleased, "Known issues").
 
+> New design documents (replacing this one step by step):
+> - [docs/loopback-policy.md](docs/loopback-policy.md) — local connections (loopback) policy, modes and known limitations
+
 ClaudeGuard is a fail-closed VPN kill switch: while the configured VPN adapter
 is not fully healthy, it prevents Claude Desktop/Code from communicating, prevents DNS
 resolution outside loopback, and default-denies outbound network traffic on every

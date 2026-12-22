@@ -10,6 +10,14 @@ and this project uses [Semantic Versioning](https://semver.org/).
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
 
+### Added
+
+- `ClaudeGuard.Wfp`: per-application WFP enforcement (persistent block, permits in a
+  dynamic session, queried state, self-repair), event-driven filter integrity watcher,
+  and the local connections (loopback) policy with Balanced and Strict modes
+  ([docs/loopback-policy.md](docs/loopback-policy.md), including its known limitations).
+  Not yet wired into the service.
+
 ### Changed
 
 - Renamed the project to **ClaudeGuard**: solution, projects, assemblies (`ClaudeGuard.exe`,

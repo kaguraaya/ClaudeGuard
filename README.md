@@ -33,6 +33,26 @@ global DNS / IPv6 / firewall defaults / IP forwarding are never modified by defa
 no TLS interception, no content logging, no telemetry; network or proxy failures pause
 Claude's traffic instead of killing Claude.
 
+## Local connections (loopback)
+
+Claude's connections to other local services (IDE integration, HTTP MCP servers, dev
+servers) are handled by a separate policy, because a connection to `127.0.0.1` never
+passes through Clash or v2rayN. **Balanced** mode (default) permits a local port only
+after checking that every program listening on it is an ordinary program, not a proxy,
+tunnel or port forwarder; **Strict** mode permits only the verified proxy port and the
+ports and programs you add.
+
+> [!IMPORTANT]
+> **Known limitation of Balanced mode.** Windows does not announce new listening
+> sockets, so ClaudeGuard re-reads the listener table on an interval (default 5 s,
+> configurable 1–60 s). New ports stay blocked until checked, and a listener's exit is
+> detected immediately. But if a still-running program closes a permitted port and a
+> forwarder takes that same port before the next check, a Claude connection in that
+> window could bypass the proxy; the permit is revoked and the connection cut at the
+> next check. Classification is by executable name, so a renamed forwarder is not
+> recognised. Strict mode has neither gap. Details:
+> [docs/loopback-policy.md](docs/loopback-policy.md).
+
 ## Inherited upstream documentation
 
 The rest of this README describes the inherited upstream behaviour that is being

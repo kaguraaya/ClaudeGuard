@@ -7,6 +7,9 @@
 > architecture document lands. Known defects of this design are listed in
 > [CHANGELOG.md](CHANGELOG.md) (Unreleased, "Known issues").
 
+> New design documents (replacing this one step by step):
+> - [docs/loopback-policy.md](docs/loopback-policy.md) — local connections (loopback) policy, modes and known limitations
+
 ClaudeGuard is a .NET 10 Worker Service (`Microsoft.NET.Sdk.Worker`) running as a
 Windows Service under `LocalSystem`. It is built from a small number of single-purpose
 services wired together by dependency injection, orchestrated by one
