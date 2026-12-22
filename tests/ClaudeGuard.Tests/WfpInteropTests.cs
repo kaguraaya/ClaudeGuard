@@ -111,6 +111,18 @@ public unsafe class WfpInteropTests
     }
 
     [Fact]
+    public void NextHopLuid_IsEncodedAsPointerToUInt64()
+    {
+        var c = EncodeOne(WfpCondition.NextHopInterface(0x18000000000000UL), WfpLayer.AleAuthConnectV6, out var arena);
+        using (arena)
+        {
+            Assert.Equal(new Guid("93ae8f5b-7f6f-4719-98c8-14e97429ef04"), c.fieldKey);
+            Assert.Equal(FwpDataType.UInt64, c.conditionValue.type);
+            Assert.Equal(0x18000000000000UL, *(ulong*)c.conditionValue.value);
+        }
+    }
+
+    [Fact]
     public void AppId_IsEncodedAsByteBlob()
     {
         var appId = System.Text.Encoding.Unicode.GetBytes("\\device\\harddiskvolume3\\x\\claude.exe\0");
@@ -220,8 +232,9 @@ public class AppEgressPolicySpecTests
         var specs = AppEgressPolicy.PermitSpecs(_keys, "/opt/claude.exe", AppId, new VerifiedPath.Interface(0x42), "gen=1");
         Assert.All(specs, s =>
         {
-            Assert.Equal(2, s.Conditions.Count);
+            Assert.Equal(3, s.Conditions.Count);
             Assert.Contains(s.Conditions, c => c is LocalInterfaceCondition { Luid: 0x42 });
+            Assert.Contains(s.Conditions, c => c is NextHopInterfaceCondition { Luid: 0x42 });
             Assert.Contains(s.Conditions, c => c is AppIdCondition);
         });
     }

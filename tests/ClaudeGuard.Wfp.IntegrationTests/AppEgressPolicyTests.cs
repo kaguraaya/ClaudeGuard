@@ -201,6 +201,16 @@ public sealed class AppEgressPolicyTests : IDisposable
     }
 
     [Fact]
+    public void InterfacePermit_ForAnotherInterface_DoesNotMatch()
+    {
+        using var echo = new EchoServer(IPAddress.Loopback);
+        AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);
+        using var dynamicEngine = WfpEngine.Open("ClaudeGuard integration tests (permits)", dynamic: true);
+        AppEgressPolicy.PermitInterface(dynamicEngine, _keys, _probe, 0x0047_0000_0000_1234UL); // no such interface
+        Assert.False(Environment2.Tcp(echo.EndPoint).Ok, "permit for another interface matched loopback traffic");
+    }
+
+    [Fact]
     public void RemoveAll_LeavesNothingBehind()
     {
         AppEgressPolicy.EnsureAppBlocked(Engine, _keys, _probe);

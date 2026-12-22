@@ -43,6 +43,13 @@ public abstract record WfpCondition
     /// <summary>Local interface the traffic uses (NET_LUID value).</summary>
     public static WfpCondition LocalInterface(ulong luid) => new LocalInterfaceCondition(luid);
 
+    /// <summary>
+    /// Interface the traffic is sent out of (NET_LUID value). With weak-host sending,
+    /// packets with one interface's local address can leave through another, so a
+    /// "through this interface" permit must check both.
+    /// </summary>
+    public static WfpCondition NextHopInterface(ulong luid) => new NextHopInterfaceCondition(luid);
+
     public static WfpCondition RemoteAddress(IPAddress address) => new RemoteAddressCondition(address);
 
     public static WfpCondition RemotePort(ushort port) => new RemotePortCondition(port);
@@ -53,6 +60,8 @@ public abstract record WfpCondition
 public sealed record AppIdCondition(byte[] Value) : WfpCondition;
 
 public sealed record LocalInterfaceCondition(ulong Luid) : WfpCondition;
+
+public sealed record NextHopInterfaceCondition(ulong Luid) : WfpCondition;
 
 public sealed record RemoteAddressCondition(IPAddress Address) : WfpCondition;
 

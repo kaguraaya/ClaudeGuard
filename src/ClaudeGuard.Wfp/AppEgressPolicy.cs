@@ -129,7 +129,9 @@ public static class AppEgressPolicy
                 }
 
                 case VerifiedPath.Interface iface:
-                    conditions = [WfpCondition.AppId(appId), WfpCondition.LocalInterface(iface.Luid)];
+                    // Both the local address's interface and the outgoing interface must be the
+                    // verified one (weak-host sending could otherwise leave elsewhere).
+                    conditions = [WfpCondition.AppId(appId), WfpCondition.LocalInterface(iface.Luid), WfpCondition.NextHopInterface(iface.Luid)];
                     label = $"via interface {iface.Luid:X} ({LayerLabel(layer)})";
                     break;
 

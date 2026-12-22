@@ -13,6 +13,11 @@
 //                                  open a dynamic WFP session, permit <appPath> to reach
 //                                  loopback <port>, print one line, then wait forever.
 //                                  Tests kill it to simulate the service crashing.
+//   tamper <provider> <sublayer> <blockKey> <appPath>
+//                                  try, as whatever user runs the probe, to open BFE,
+//                                  delete the block filter, add a permit under our
+//                                  provider and delete the provider. One JSON line per
+//                                  step with the raw error code (0 = it worked).
 //
 // Output is one JSON object per line: {"op":..,"ok":..,"socketError":..,"ms":..}.
 // socketError is the WinSock error name (e.g. AccessDenied when WFP blocks a connect).
@@ -31,6 +36,28 @@ if (args.Length == 5 && args[0] == "hold-permit")
     Console.Out.Flush();
     Thread.Sleep(Timeout.Infinite);
     GC.KeepAlive(engine);
+    return 0;
+}
+
+if (args.Length == 5 && args[0] == "tamper")
+{
+    var keys = new WfpPolicyKeys(Guid.Parse(args[1]), Guid.Parse(args[2]), "ClaudeGuard tamper test");
+    WfpEngine? engine = null;
+    Step("open", () => engine = WfpEngine.Open("ClaudeGuard tamper test", dynamic: false));
+    if (engine is not null)
+    {
+        Step("deleteBlock", () =>
+        {
+            if (!engine.DeleteFilter(Guid.Parse(args[3])))
+            {
+                throw new WfpException("FwpmFilterDeleteByKey0", 0x80320003);
+            }
+        });
+        Step("addPermit", () => AppEgressPolicy.PermitLoopbackProxy(WfpEngine.Open("ClaudeGuard tamper test (dyn)", dynamic: true), keys, args[4], 9));
+        Step("deleteProvider", () => engine.DeleteProvider(keys.Provider));
+        engine.Dispose();
+    }
+
     return 0;
 }
 
@@ -183,6 +210,26 @@ static string ErrorName(Exception ex) => ex switch
     OperationCanceledException => "Timeout",
     _ => ex.GetType().Name,
 };
+
+static void Step(string op, Action action)
+{
+    uint code = 0;
+    try
+    {
+        action();
+    }
+    catch (WfpException ex)
+    {
+        code = ex.ErrorCode;
+    }
+    catch (Exception ex)
+    {
+        code = unchecked((uint)ex.HResult);
+    }
+
+    Console.WriteLine($"{{\"op\":\"{op}\",\"ok\":{(code == 0 ? "true" : "false")},\"code\":{code}}}");
+    Console.Out.Flush();
+}
 
 static void Report(string op, bool ok, string? error, long ms)
 {

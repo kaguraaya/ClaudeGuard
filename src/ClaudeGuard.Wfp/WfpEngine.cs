@@ -405,11 +405,15 @@ public sealed unsafe class WfpEngine : IDisposable
                 break;
             }
 
-            case LocalInterfaceCondition iface:
+            case LocalInterfaceCondition or NextHopInterfaceCondition:
             {
                 var luid = arena.Alloc<ulong>();
-                *luid = iface.Luid;
-                c->fieldKey = FwpGuids.ConditionIpLocalInterface;
+                (*luid, c->fieldKey) = condition switch
+                {
+                    LocalInterfaceCondition l => (l.Luid, FwpGuids.ConditionIpLocalInterface),
+                    NextHopInterfaceCondition n => (n.Luid, FwpGuids.ConditionIpNextHopInterface),
+                    _ => throw new NotSupportedException(),
+                };
                 c->conditionValue.type = FwpDataType.UInt64;
                 c->conditionValue.value = (ulong)luid;
                 break;
