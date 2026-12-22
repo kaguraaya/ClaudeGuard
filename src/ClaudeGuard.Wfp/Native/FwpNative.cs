@@ -57,6 +57,11 @@ internal static class FwpConstants
     public const uint SublayerFlagPersistent = 0x00000001;
     public const uint SessionFlagDynamic = 0x00000001;
 
+    public const uint SubscriptionFlagNotifyOnAdd = 0x00000001;
+    public const uint SubscriptionFlagNotifyOnDelete = 0x00000002;
+    public const uint ChangeAdd = 1;
+    public const uint ChangeDelete = 2;
+
     public const uint RpcCAuthnWinNT = 10;
     public const uint Infinite = 0xFFFFFFFF;
 
@@ -202,6 +207,22 @@ internal unsafe struct FWPM_FILTER_ENUM_TEMPLATE0
     [FieldOffset(64)] public Guid* calloutKey;
 }
 
+[StructLayout(LayoutKind.Explicit, Size = 32)]
+internal unsafe struct FWPM_FILTER_SUBSCRIPTION0
+{
+    [FieldOffset(0)] public FWPM_FILTER_ENUM_TEMPLATE0* enumTemplate;
+    [FieldOffset(8)] public uint flags;
+    [FieldOffset(12)] public Guid sessionKey;
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 32)]
+internal struct FWPM_FILTER_CHANGE0
+{
+    [FieldOffset(0)] public uint changeType;
+    [FieldOffset(4)] public Guid filterKey;
+    [FieldOffset(24)] public ulong filterId;
+}
+
 internal static unsafe partial class FwpNative
 {
     private const string Fwpuclnt = "fwpuclnt.dll";
@@ -256,6 +277,12 @@ internal static unsafe partial class FwpNative
 
     [LibraryImport(Fwpuclnt)]
     public static partial uint FwpmFilterDestroyEnumHandle0(nint engineHandle, nint enumHandle);
+
+    [LibraryImport(Fwpuclnt)]
+    public static partial uint FwpmFilterSubscribeChanges0(nint engineHandle, FWPM_FILTER_SUBSCRIPTION0* subscription, delegate* unmanaged<void*, FWPM_FILTER_CHANGE0*, void> callback, void* context, out nint changeHandle);
+
+    [LibraryImport(Fwpuclnt)]
+    public static partial uint FwpmFilterUnsubscribeChanges0(nint engineHandle, nint changeHandle);
 
     [LibraryImport(Fwpuclnt, StringMarshalling = StringMarshalling.Utf16)]
     public static partial uint FwpmGetAppIdFromFileName0(string fileName, FWP_BYTE_BLOB** appId);

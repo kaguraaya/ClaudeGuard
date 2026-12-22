@@ -234,3 +234,13 @@ public class AppEgressPolicySpecTests
         Assert.Empty(a.Select(s => s.Key).Intersect(b.Select(s => s.Key)));
     }
 }
+
+public class WfpSubscriptionLayoutTests
+{
+    [Fact]
+    public void SubscriptionStructs_Match64BitHeaders()
+    {
+        Assert.Equal(32, System.Runtime.CompilerServices.Unsafe.SizeOf<FWPM_FILTER_SUBSCRIPTION0>());
+        Assert.Equal(32, System.Runtime.CompilerServices.Unsafe.SizeOf<FWPM_FILTER_CHANGE0>());
+    }
+}

@@ -349,6 +349,9 @@ public sealed unsafe class WfpEngine : IDisposable
 
     private nint Handle => _handle != 0 ? _handle : throw new ObjectDisposedException(nameof(WfpEngine));
 
+    /// <summary>Raw session handle for subscriptions. Callers must not outlive the engine.</summary>
+    internal nint SessionHandle => Handle;
+
     private static bool AddResult(uint result, string operation)
     {
         if (result == FwpErrors.AlreadyExists)
