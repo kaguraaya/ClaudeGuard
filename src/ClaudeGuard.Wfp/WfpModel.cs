@@ -113,6 +113,12 @@ public abstract record VerifiedPath
     /// <summary>A local proxy listening on loopback (TCP 127.0.0.1 / ::1, this port).</summary>
     public sealed record LoopbackProxy(ushort Port) : VerifiedPath;
 
+    /// <summary>
+    /// A local service (IDE, MCP server, ...) listening on loopback: TCP 127.0.0.1 / ::1,
+    /// this port. Granted only while the listener that was checked still owns the port.
+    /// </summary>
+    public sealed record LoopbackService(ushort Port) : VerifiedPath;
+
     /// <summary>Traffic leaving through one interface, e.g. the proxy client's TUN adapter.</summary>
     public sealed record Interface(ulong Luid) : VerifiedPath;
 }

@@ -6,6 +6,9 @@
 //                                  successful send alone proves nothing)
 //   hold <ip> <port>               connect, then for each stdin line "ping" send 4 bytes
 //                                  and wait (2 s) for them to be echoed; "quit" exits
+//   listen <ip> <port>             TCP echo server (port 0 = any); prints the port, then
+//                                  serves until killed. Lets tests own a listener in a
+//                                  separate process they can kill.
 //   hold-permit <provider> <sublayer> <appPath> <port>
 //                                  open a dynamic WFP session, permit <appPath> to reach
 //                                  loopback <port>, print one line, then wait forever.
@@ -42,6 +45,31 @@ var timeoutMs = args.Length > 3 && int.TryParse(args[3], out var t) ? t : 3000;
 
 switch (args[0])
 {
+    case "listen":
+    {
+        var listener = new TcpListener(endpoint);
+        listener.Start();
+        Console.WriteLine($"{{\"op\":\"listen\",\"ok\":true,\"port\":{((IPEndPoint)listener.LocalEndpoint).Port}}}");
+        Console.Out.Flush();
+        while (true)
+        {
+            var client = await listener.AcceptTcpClientAsync();
+            _ = Task.Run(async () =>
+            {
+                using (client)
+                {
+                    try
+                    {
+                        await client.GetStream().CopyToAsync(client.GetStream());
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
+            });
+        }
+    }
+
     case "tcp":
     {
         var (ok, error, ms) = await ConnectAsync(endpoint, timeoutMs);

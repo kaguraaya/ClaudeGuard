@@ -259,9 +259,9 @@ internal sealed class EchoServer : IDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
 
-    public EchoServer(IPAddress address)
+    public EchoServer(IPAddress address, int port = 0)
     {
-        _listener = new TcpListener(address, 0);
+        _listener = new TcpListener(address, port);
         _listener.Start();
         EndPoint = (IPEndPoint)_listener.LocalEndpoint;
         _ = AcceptLoop();

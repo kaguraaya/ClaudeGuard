@@ -40,7 +40,7 @@ public sealed class WfpEnforcement : IDisposable
     private readonly WfpPolicyKeys _keys;
     private readonly WfpEngine _static;
     private WfpEngine? _dynamic;
-    private HashSet<Guid> _permitKeys = [];
+    private readonly Dictionary<PermitId, Guid[]> _permits = [];
     private long _generation;
     private bool _disposed;
 
@@ -74,7 +74,7 @@ public sealed class WfpEnforcement : IDisposable
             }
 
             var foreign = AppEgressPolicy.QueryFilters(_static, _keys)
-                .Where(f => f.Action != WfpAction.Block && !_permitKeys.Contains(f.Key))
+                .Where(f => f.Action != WfpAction.Block && !IsOwnPermit(f.Key))
                 .ToList();
             if (foreign.Count > 0)
             {
@@ -91,51 +91,80 @@ public sealed class WfpEnforcement : IDisposable
         }
     }
 
+    /// <summary>The permit group <see cref="SetPermits(IReadOnlyCollection{string}, IReadOnlyCollection{VerifiedPath})"/> uses.</summary>
+    public const string ProxyGroup = "proxy";
+
     /// <summary>
-    /// Replaces all permits with ones for <paramref name="apps"/> × <paramref name="paths"/>
-    /// in one transaction. An empty <paramref name="paths"/> revokes everything.
+    /// Sets the permits of the <see cref="ProxyGroup"/> group to <paramref name="apps"/> ×
+    /// <paramref name="paths"/>. An empty <paramref name="paths"/> revokes that group.
+    /// </summary>
+    public long SetPermits(IReadOnlyCollection<string> apps, IReadOnlyCollection<VerifiedPath> paths) =>
+        SetPermits(ProxyGroup, apps, paths);
+
+    /// <summary>
+    /// Sets one group's permits to <paramref name="apps"/> × <paramref name="paths"/>.
+    /// Only the difference is applied, in one transaction: permits that stay are not
+    /// touched (their connections are never re-evaluated), removed ones are deleted,
+    /// new ones added. Other groups are not touched. If the transaction fails, every
+    /// permit of every group is revoked (fail closed) and the exception is rethrown.
     /// Returns the new permit generation.
     /// </summary>
-    public long SetPermits(IReadOnlyCollection<string> apps, IReadOnlyCollection<VerifiedPath> paths)
+    public long SetPermits(string group, IReadOnlyCollection<string> apps, IReadOnlyCollection<VerifiedPath> paths)
     {
+        ArgumentException.ThrowIfNullOrEmpty(group);
         lock (_gate)
         {
             ThrowIfDisposed();
-            var generation = _generation + 1;
-            var specs = new List<WfpFilterSpec>();
+            var desired = new HashSet<PermitId>();
             foreach (var app in apps)
             {
-                if (!File.Exists(app))
+                if (File.Exists(app))
                 {
-                    continue;
-                }
-
-                var appId = WfpEngine.GetAppId(app);
-                foreach (var path in paths)
-                {
-                    specs.AddRange(AppEgressPolicy.PermitSpecs(_keys, app, appId, path, $"gen={generation}"));
+                    foreach (var path in paths)
+                    {
+                        desired.Add(new PermitId(group, AppEgressPolicy.NormalizePath(app), path));
+                    }
                 }
             }
 
-            if (specs.Count == 0)
+            var current = _permits.Keys.Where(k => k.Group == group).ToList();
+            var toRemove = current.Where(k => !desired.Contains(k)).ToList();
+            var toAdd = desired.Where(k => !_permits.ContainsKey(k)).ToList();
+            var generation = _generation + 1;
+            if (toRemove.Count == 0 && toAdd.Count == 0)
             {
-                RevokeLocked();
-                _generation = generation;
-                return generation;
+                return _generation;
+            }
+
+            var added = new Dictionary<PermitId, Guid[]>();
+            var newSpecs = new List<WfpFilterSpec>();
+            var appIds = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var id in toAdd)
+            {
+                if (!appIds.TryGetValue(id.App, out var appId))
+                {
+                    appIds[id.App] = appId = WfpEngine.GetAppId(id.App);
+                }
+
+                var specs = AppEgressPolicy.PermitSpecs(_keys, id.App, appId, id.Path, $"{group} gen={generation}");
+                newSpecs.AddRange(specs);
+                added[id] = [.. specs.Select(x => x.Key)];
             }
 
             var engine = _dynamic ??= WfpEngine.Open($"{_keys.DisplayName} permits", dynamic: true);
-            var old = _permitKeys;
             try
             {
                 engine.Transaction(() =>
                 {
-                    foreach (var key in old)
+                    foreach (var id in toRemove)
                     {
-                        engine.DeleteFilter(key);
+                        foreach (var key in _permits[id])
+                        {
+                            engine.DeleteFilter(key);
+                        }
                     }
 
-                    foreach (var spec in specs)
+                    foreach (var spec in newSpecs)
                     {
                         engine.AddFilter(spec);
                     }
@@ -143,15 +172,36 @@ public sealed class WfpEnforcement : IDisposable
             }
             catch
             {
-                // The transaction rolled back, so the old permits would still be in force
-                // although the caller no longer trusts them: fail closed instead.
                 RevokeLocked();
                 throw;
             }
 
-            _permitKeys = specs.Select(s => s.Key).ToHashSet();
+            foreach (var id in toRemove)
+            {
+                _permits.Remove(id);
+            }
+
+            foreach (var (id, keys) in added)
+            {
+                _permits[id] = keys;
+            }
+
+            if (_permits.Count == 0)
+            {
+                RevokeLocked();
+            }
+
             _generation = generation;
             return generation;
+        }
+    }
+
+    /// <summary>The paths currently permitted in one group (as this instance applied them).</summary>
+    public IReadOnlyList<VerifiedPath> PermittedPaths(string group)
+    {
+        lock (_gate)
+        {
+            return _permits.Keys.Where(k => k.Group == group).Select(k => k.Path).Distinct().ToList();
         }
     }
 
@@ -199,7 +249,7 @@ public sealed class WfpEnforcement : IDisposable
             _disposed = true;
             _dynamic?.Dispose();
             _dynamic = null;
-            _permitKeys = [];
+            _permits.Clear();
             _static.Dispose();
         }
     }
@@ -208,8 +258,12 @@ public sealed class WfpEnforcement : IDisposable
     {
         _dynamic?.Dispose();
         _dynamic = null;
-        _permitKeys = [];
+        _permits.Clear();
     }
+
+    private bool IsOwnPermit(Guid key) => _permits.Values.Any(keys => keys.Contains(key));
+
+    private int OwnPermitCount => _permits.Values.Sum(k => k.Length);
 
     private EnforcementState QueryStateLocked(IReadOnlyCollection<string> protectedApps, IEnumerable<string> notes)
     {
@@ -241,15 +295,15 @@ public sealed class WfpEnforcement : IDisposable
             apps.Add(new AppBlockState(app, exists, v4, v6));
         }
 
-        var ownPermits = filters.Where(f => _permitKeys.Contains(f.Key)).ToList();
-        if (ownPermits.Count != _permitKeys.Count)
+        var ownPermits = filters.Where(f => IsOwnPermit(f.Key)).ToList();
+        if (ownPermits.Count != OwnPermitCount)
         {
-            problems.Add($"Expected {_permitKeys.Count} permits, BFE reports {ownPermits.Count}");
+            problems.Add($"Expected {OwnPermitCount} permits, BFE reports {ownPermits.Count}");
         }
 
         // Blocks for apps no longer registered are kept (fail closed) but reported;
         // permits nobody here added are tampering.
-        var unexpected = filters.Where(f => !expectedBlocks.Contains(f.Key) && !_permitKeys.Contains(f.Key)).ToList();
+        var unexpected = filters.Where(f => !expectedBlocks.Contains(f.Key) && !IsOwnPermit(f.Key)).ToList();
         foreach (var f in unexpected.Where(f => f.Action != WfpAction.Block))
         {
             problems.Add($"Unexpected permit under our provider: {f.Name} ({f.Key})");
@@ -283,6 +337,8 @@ public sealed class WfpEnforcement : IDisposable
     }
 
     private bool BaseObjectsPresent() => _static.ProviderExists(_keys.Provider) && _static.SublayerExists(_keys.Sublayer);
+
+    private sealed record PermitId(string Group, string App, VerifiedPath Path);
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 }

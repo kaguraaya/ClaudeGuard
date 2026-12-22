@@ -108,17 +108,23 @@ public static class AppEgressPolicy
             string label;
             switch (path)
             {
-                case VerifiedPath.LoopbackProxy proxy:
+                case VerifiedPath.LoopbackProxy or VerifiedPath.LoopbackService:
                 {
+                    var (port, kind) = path switch
+                    {
+                        VerifiedPath.LoopbackProxy p => (p.Port, "proxy"),
+                        VerifiedPath.LoopbackService s => (s.Port, "local service"),
+                        _ => throw new NotSupportedException(),
+                    };
                     var loopback = layer == WfpLayer.AleAuthConnectV4 ? IPAddress.Loopback : IPAddress.IPv6Loopback;
                     conditions =
                     [
                         WfpCondition.AppId(appId),
                         WfpCondition.RemoteAddress(loopback),
-                        WfpCondition.RemotePort(proxy.Port),
+                        WfpCondition.RemotePort(port),
                         WfpCondition.Protocol(ProtocolType.Tcp),
                     ];
-                    label = $"-> {loopback}:{proxy.Port}";
+                    label = $"-> {loopback}:{port} ({kind})";
                     break;
                 }
 
