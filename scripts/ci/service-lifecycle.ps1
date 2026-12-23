@@ -11,11 +11,11 @@
          are identical before install, while running, and after uninstall.
       2. Start: lock first, then the verified path is permitted (times measured).
       3. Enforcement: proxy port reachable, other local port and external host blocked.
-      4. Idle overhead over 60 s: CPU, private memory, handles, threads, context switches
-         (wakeups), sockets owned by the service.
-      5. Proxy core exits: permit revoked by the exit event (time measured); core back:
-         re-granted by the watchdog.
-      6. Service crash (killed): permits vanish at once, blocks stay; the SCM restarts it.
+      4. Idle overhead over 60 s after a 20 s warm-up, production settings: CPU, private
+         memory, handles, threads, context switches (wakeups), sockets owned by the service.
+      5. Service crash (killed): permits vanish at once, blocks stay; the SCM restarts it.
+      6. Proxy core exits: permit revoked by the exit event (time measured); core back:
+         re-granted by the watchdog (10 s from here on).
       7. Service stop: blocks stay. Uninstall (--panic-reset): every ClaudeGuard WFP
          object is gone and the app is unblocked.
     Writes TestResults/service-lifecycle.json; throws if any check fails.
@@ -122,7 +122,7 @@ try {
     $settings.Protection.Path.LoopbackProxyPorts = @($proxy.Port)
     $settings.Protection.Path.ProxyCoreExecutables = @($Core)
     $settings.Protection.StabilityWindowMs = 500
-    $settings.Protection.WatchdogSeconds = 10
+    $settings.Protection.WatchdogSeconds = 60   # production default for the idle measurement
     $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $Install "appsettings.json") -Encoding utf8
 
     $before = Global-Settings
@@ -154,7 +154,8 @@ try {
     $running = Global-Settings
     Check "global settings unchanged while running" (($running | ConvertTo-Json -Depth 5) -eq ($before | ConvertTo-Json -Depth 5)) @{ before = $before; running = $running }
 
-    # --- Idle overhead -----------------------------------------------------------------
+    # --- Idle overhead (production settings: watchdog 60 s, loopback refresh 5 s) --------
+    Start-Sleep -Seconds 20   # let start-up work (JIT, first refreshes) settle
     $svcPid = Service-Pid
     $p = Get-Process -Id $svcPid
     $cpu0 = $p.TotalProcessorTime; $cs0 = Context-Switches $svcPid; $t0 = [DateTime]::UtcNow
@@ -164,6 +165,9 @@ try {
     $cs1 = Context-Switches $svcPid
     $results.idle = [ordered]@{
         seconds = [math]::Round($elapsed, 1)
+        warmupSeconds = 20
+        watchdogSeconds = 60
+        loopbackRefreshSeconds = 5
         cpuPercentOfOneCore = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100, 4)
         cpuMs = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalMilliseconds, 1)
         privateMemoryMB = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
@@ -176,6 +180,25 @@ try {
     }
     Write-Host ("idle: " + ($results.idle | ConvertTo-Json -Compress))
     Check "service owns no sockets (no network requests)" ($results.idle.tcpConnections -eq 0 -and $results.idle.udpEndpoints -eq 0) $results.idle
+
+    # --- Crash -------------------------------------------------------------------------
+    # The restarted instance reads the config again: switch to a 10 s watchdog so the
+    # core-comes-back check below does not wait a full production minute.
+    $settings.Protection.WatchdogSeconds = 10
+    $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $Install "appsettings.json") -Encoding utf8
+    $oldPid = Service-Pid
+    Stop-Process -Id $oldPid -Force
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $c = Probe "127.0.0.1" $proxy.Port 1000
+    $results.afterCrashFirstProbe = [ordered]@{ ok = $c.ok; socketError = $c.socketError; msSinceKill = [int]$sw.ElapsedMilliseconds }
+    Check "permit gone right after the service is killed" (-not $c.ok) $c
+    & $Exe --status | Out-Null
+    Check "blocks still in force after the crash" ($LASTEXITCODE -eq 0) $LASTEXITCODE
+    $restarted = Wait-Until { $n = Service-Pid; $n -and $n -ne 0 -and $n -ne $oldPid } 30
+    $repermitted = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and $s.generation -ge 1 -and (Probe "127.0.0.1" $proxy.Port 500).ok } 30
+    $results.crashToRestartedMs = if ($restarted -ge 0) { $restarted } else { $null }
+    Check "SCM restarted the service after the crash" ($restarted -ge 0)
+    Check "permit back after the restart" ($repermitted -ge 0)
 
     # --- Proxy core exits / comes back -------------------------------------------------
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -190,21 +213,6 @@ try {
     $results.coreBackToRegrantedMs = if ($regranted -ge 0) { $regranted } else { $null }
     Check "permit re-granted after the core is back (watchdog)" ($regranted -ge 0)
     Check "proxy port reachable again" (Probe "127.0.0.1" $proxy.Port).ok
-
-    # --- Crash -------------------------------------------------------------------------
-    $oldPid = Service-Pid
-    Stop-Process -Id $oldPid -Force
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $c = Probe "127.0.0.1" $proxy.Port 1000
-    $results.afterCrashFirstProbe = [ordered]@{ ok = $c.ok; socketError = $c.socketError; msSinceKill = [int]$sw.ElapsedMilliseconds }
-    Check "permit gone right after the service is killed" (-not $c.ok) $c
-    & $Exe --status | Out-Null
-    Check "blocks still in force after the crash" ($LASTEXITCODE -eq 0) $LASTEXITCODE
-    $restarted = Wait-Until { $n = Service-Pid; $n -and $n -ne 0 -and $n -ne $oldPid } 30
-    $repermitted = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and $s.generation -ge 1 -and (Probe "127.0.0.1" $proxy.Port 500).ok } 30
-    $results.crashToRestartedMs = if ($restarted -ge 0) { $restarted } else { $null }
-    Check "SCM restarted the service after the crash" ($restarted -ge 0)
-    Check "permit back after the restart" ($repermitted -ge 0)
 
     # --- Stop --------------------------------------------------------------------------
     Stop-Service $ServiceName

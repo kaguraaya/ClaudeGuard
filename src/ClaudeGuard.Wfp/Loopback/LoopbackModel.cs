@@ -53,6 +53,12 @@ public sealed record LoopbackOptions
     /// </summary>
     public bool GenericRuntimesNeedApproval { get; init; }
 
+    /// <summary>
+    /// Strict mode with no allowed port or program can permit nothing, so the listener
+    /// table need not be read at all (the default configuration: zero periodic work).
+    /// </summary>
+    public bool NothingToCheck => Mode == LoopbackMode.Strict && AllowedPorts.Count == 0 && AllowedPrograms.Count == 0;
+
     public TimeSpan EffectiveRefreshInterval =>
         RefreshInterval < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1)
         : RefreshInterval > TimeSpan.FromSeconds(60) ? TimeSpan.FromSeconds(60)

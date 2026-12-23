@@ -31,6 +31,7 @@ public sealed class LoopbackGuard : IDisposable
     private readonly Dictionary<(int Pid, DateTime? Start), (ProcessExitHandle Handle, RegisteredWaitHandle Wait)> _exitWatches = [];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(int Pid, DateTime? Start), byte> _exited = new();
     private readonly CancellationTokenSource _stop = new();
+    private readonly SemaphoreSlim _optionsChanged = new(0, 1);
     private LoopbackOptions _options;
     private Task? _loop;
     private int _pendingImmediate;
@@ -78,6 +79,16 @@ public sealed class LoopbackGuard : IDisposable
     {
         _options = options;
         Refresh();
+        if (_optionsChanged.CurrentCount == 0)
+        {
+            try
+            {
+                _optionsChanged.Release();
+            }
+            catch (SemaphoreFullException)
+            {
+            }
+        }
     }
 
     /// <summary>Reads listeners, decides, applies the difference. Thread-safe; serialised.</summary>
@@ -93,6 +104,16 @@ public sealed class LoopbackGuard : IDisposable
         {
             if (_disposed)
             {
+                return;
+            }
+
+            if (_options.NothingToCheck)
+            {
+                _enforcement.SetPermits(Group, [], []);
+                ClearWatches();
+                Decisions = [];
+                LastRefresh = (DateTime.UtcNow, true, null);
+                Refreshed?.Invoke(Decisions);
                 return;
             }
 
@@ -176,6 +197,7 @@ public sealed class LoopbackGuard : IDisposable
         }
 
         _stop.Dispose();
+        _optionsChanged.Dispose();
     }
 
     private async Task LoopAsync()
@@ -184,6 +206,13 @@ public sealed class LoopbackGuard : IDisposable
         {
             try
             {
+                if (_options.NothingToCheck)
+                {
+                    // Nothing can be permitted: sleep until the settings change.
+                    await _optionsChanged.WaitAsync(_stop.Token).ConfigureAwait(false);
+                    continue;
+                }
+
                 await Task.Delay(_options.EffectiveRefreshInterval, _stop.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)

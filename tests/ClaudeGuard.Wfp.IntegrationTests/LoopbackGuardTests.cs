@@ -88,6 +88,27 @@ public sealed class LoopbackGuardTests : IDisposable
     }
 
     [Fact]
+    public void DefaultStrict_WithNothingAllowed_NeverReadsTheListenerTable()
+    {
+        var reads = 0;
+        using var echo = new EchoServer(IPAddress.Loopback);
+        using var guard = new LoopbackGuard(E, new LoopbackOptions { RefreshInterval = TimeSpan.FromSeconds(1) }, () => _apps, () => new HashSet<ushort>(), readListeners: () =>
+        {
+            Interlocked.Increment(ref reads);
+            return ListenerTable.Read();
+        });
+        guard.Start();
+        Thread.Sleep(2500);
+        Assert.Equal(0, Volatile.Read(ref reads));
+        Assert.False(Environment2.Tcp(echo.EndPoint).Ok);
+
+        // Allowing a program starts the checks.
+        guard.UpdateOptions(guard.Options with { AllowedPrograms = [Environment.ProcessPath!] });
+        Assert.True(Environment2.Tcp(echo.EndPoint).Ok);
+        Assert.True(Volatile.Read(ref reads) >= 1);
+    }
+
+    [Fact]
     public void ListenerExit_RevokesAtOnce_WithoutWaitingForTheTimer()
     {
         using var listener = ListenerProcess.Start();

@@ -25,6 +25,15 @@ public class LoopbackPolicyTests
     }
 
     [Fact]
+    public void NothingToCheck_OnlyForStrictWithEmptyAllowLists()
+    {
+        Assert.True(new LoopbackOptions().NothingToCheck);
+        Assert.False(new LoopbackOptions { AllowedPorts = [6000] }.NothingToCheck);
+        Assert.False(new LoopbackOptions { AllowedPrograms = [@"C:\code\Code.exe"] }.NothingToCheck);
+        Assert.False(Balanced.NothingToCheck);
+    }
+
+    [Fact]
     public void OrdinaryProgram_IsPermitted() =>
         Assert.Equal(PortVerdict.Permit, One([L(5000, @"C:\Program Files\Microsoft VS Code\Code.exe")]).Verdict);
 
