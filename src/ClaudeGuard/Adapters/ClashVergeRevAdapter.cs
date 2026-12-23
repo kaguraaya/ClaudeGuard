@@ -48,7 +48,7 @@ public static class ClashVergeRevClassifier
             facts.Add(Describe(controller));
         }
 
-        if (tunAliasOverride is null && controller?.TunDevice is null)
+        if (tunAliasOverride is null && controller?.TunDevice is null && controller?.TunEnabled != false)
         {
             unknowns.Add($"TUN adapter assumed to be '{DefaultTunAlias}' (tun.device not reported)");
         }
