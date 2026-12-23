@@ -118,7 +118,7 @@ public sealed class ConfiguredPathVerifier : IPathVerifier
             : new PathEvidence(paths, string.Join("|", fingerprint), "configured (lab)", notes) { Owners = owners.Distinct().ToList() });
     }
 
-    private static IEnumerable<(string Alias, bool Up, uint IfIndex)> SystemInterfaces()
+    internal static IEnumerable<(string Alias, bool Up, uint IfIndex)> SystemInterfaces()
     {
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
         {

@@ -97,6 +97,14 @@ jobs:
           if ($dns.dns.dnsClientEvents.Count -eq 0) { throw 'no DNS Client events captured' }
           if ($lis.listeners.nonLoopback -lt 1) { throw 'stand-in listener on 0.0.0.0 not found' }
           if ((Get-WinEvent -ListLog 'Microsoft-Windows-DNS-Client/Operational').IsEnabled) { Write-Output 'note: DNS Client log was enabled before the kit ran' }
+      - name: Proxy observation smoke test (no proxy client on the runner)
+        shell: pwsh
+        run: |
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --observe-proxy
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $out
+          $o = ($out -join "`n") | ConvertFrom-Json
+          if (@($o.observations).Count -ne 0) { throw 'unexpected observation on a runner without proxy clients' }
       - name: Package VM kit
         shell: pwsh
         run: |

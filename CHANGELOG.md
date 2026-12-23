@@ -23,6 +23,13 @@ at 0.1.0; entries below this one are the upstream project's history.
   ([docs/service-design.md](docs/service-design.md)). CLI `--status` and `--uninstall-wfp`.
 - CI: real service lifecycle on Windows (start, proxy-core exit, crash and SCM restart,
   stop, uninstall), idle overhead, interface permit on the runner's NIC, leftover checks.
+- CI: installer (Inno Setup) install, upgrade and uninstall, and `install.ps1` /
+  `uninstall.ps1 -Purge`, with checks that nothing is left behind.
+- `tools/vm-kit`: measurement kit for the DNS leak scope and Claude's listening sockets
+  (run by hand in a test VM; whitelisted names only, addresses reduced to their class).
+- v0.2 preview, read-only: `--observe-proxy` reports what Clash Verge Rev / Mihomo and
+  v2rayN actually run (cores and versions, TUN combination, TUN adapter state, whitelisted
+  v2rayN settings) and what remains unknown. Not used for permits yet.
 
 ### Changed (v0.1 service)
 

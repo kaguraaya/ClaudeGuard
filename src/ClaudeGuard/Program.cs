@@ -57,6 +57,15 @@ if (args.Contains("--status", StringComparer.OrdinalIgnoreCase))
     return RunStatus();
 }
 
+if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
+{
+    // v0.2 preview, read-only: what the proxy clients actually run. Does not change protection.
+    var observations = ClaudeGuard.Adapters.ProxyObserver.ObserveAll(ClaudeGuard.Adapters.SystemSnapshot.Take());
+    Console.WriteLine(JsonSerializer.Serialize(new { observations, note = "Read-only preview (v0.2): not used for permits yet." },
+        new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
+    return 0;
+}
+
 if (args.Contains("--uninstall-wfp", StringComparer.OrdinalIgnoreCase))
 {
     return RunUninstallWfp();
