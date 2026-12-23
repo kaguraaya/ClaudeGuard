@@ -25,8 +25,15 @@ at 0.1.0; entries below this one are the upstream project's history.
   stop, uninstall), idle overhead, interface permit on the runner's NIC, leftover checks.
 - CI: installer (Inno Setup) install, upgrade and uninstall, and `install.ps1` /
   `uninstall.ps1 -Purge`, with checks that nothing is left behind.
-- `tools/vm-kit`: measurement kit for the DNS leak scope and Claude's listening sockets
+- `tools/vm-kit` (test VM only, requires `-ConfirmTestVm`): measurement kit for the DNS leak scope and Claude's listening sockets
   (run by hand in a test VM; whitelisted names only, addresses reduced to their class).
+- Host-Safe diagnostics, `--diagnose [--out file]`: a read-only report (adapters, default
+  route, DNS server and address classes, IPv4 forwarding, NRPT rule count, proxy clients,
+  Claude installs and listeners, ClaudeGuard's own WFP state when elevated) meant to be
+  safe on an everyday computer. CI proves on every run, as Administrator and as a
+  standard user, that it changes no setting, flushes no cache, writes no log, opens no
+  connection and starts no process. `--diagnose` and `--observe-proxy` now run before the
+  service logger is set up (previously every CLI mode created the log directory).
 - v0.2 preview, read-only: `--observe-proxy` reports what Clash Verge Rev / Mihomo and
   v2rayN actually run (cores and versions, TUN combination, TUN adapter state, whitelisted
   v2rayN settings) and what remains unknown. Not used for permits yet.

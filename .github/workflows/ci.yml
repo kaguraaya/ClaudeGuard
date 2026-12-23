@@ -77,15 +77,21 @@ jobs:
         if: always()
         shell: pwsh
         run: if (Test-Path TestResults/service-lifecycle.json) { Get-Content TestResults/service-lifecycle.json }
+      - name: Host-Safe diagnostics proof (changes nothing, sends nothing, starts nothing, no elevation needed)
+        shell: pwsh
+        run: ./scripts/ci/host-safe.ps1 -Exe src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.exe -Probe tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe/ClaudeGuard.TestProbe.exe
       - name: VM kit smoke test (Windows PowerShell 5.1, runner stands in for the VM)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           dotnet publish tools/ClaudeGuard.TestProbe -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o tools/vm-kit/bin -v q
           if ($LASTEXITCODE -ne 0) { throw 'probe publish failed' }
-          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario dns -Label ci-runner -NoPackage -OutDir TestResults/vmkit
+          # Without -ConfirmTestVm the kit must refuse to run.
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-File','tools/vm-kit/Invoke-VmKit.ps1','-Scenario','dns' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 2) { throw "kit ran without -ConfirmTestVm (exit $($p.ExitCode))" }
+          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario dns -Label ci-runner -NoPackage -OutDir TestResults/vmkit -ConfirmTestVm
           $p = Start-Process tools/vm-kit/bin/ClaudeGuard.TestProbe.exe -ArgumentList 'listen','0.0.0.0','0' -PassThru -WindowStyle Hidden
-          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 1 -ClaudeProcessNames 'ClaudeGuard.TestProbe' -Label ci-standin -NoPackage -OutDir TestResults/vmkit
+          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 1 -ClaudeProcessNames 'ClaudeGuard.TestProbe' -Label ci-standin -NoPackage -OutDir TestResults/vmkit -ConfirmTestVm
           Stop-Process -Id $p.Id
           $runs = Get-ChildItem TestResults/vmkit -Directory | Sort-Object Name
           $dns = Get-Content (Join-Path $runs[0].FullName 'result.json') -Raw | ConvertFrom-Json

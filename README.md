@@ -68,6 +68,11 @@ Command line (elevated): `--status` (queried WFP state, exit 0 only if every pro
 app is blocked), `--uninstall-wfp`, `--disable-protection` (stops the service and removes
 the blocks; never closes Claude), `--panic-reset`.
 
+Read-only, no elevation needed: `--diagnose [--out report.json]` (Host-Safe report: changes
+nothing, sends nothing, starts nothing; IP addresses appear only as their class; CI
+verifies this on every run) and `--observe-proxy` (v0.2 preview of what the proxy clients
+run; not used for permits yet).
+
 ## Roadmap
 
 | Version | Scope |

@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     ClaudeGuard VM test kit (D-025 DNS leak scope, D-026 listener inventory).
-    Windows PowerShell 5.1 or later. Read-only towards Claude and the proxy clients.
+    Windows PowerShell 5.1 or later. Does not modify Claude or the proxy clients (files, settings).
 
 .DESCRIPTION
     Scenario "dns" (D-025): with the proxy state you set up beforehand (-Label), flushes
@@ -12,9 +12,13 @@
       - which interface and server class the DNS Client service used,
       - DNS packet counters per network adapter (pktmon, counters only, no packets),
       - which applications sent DNS themselves (WFP connection audit, port 53/853).
-    Optionally (-ClaudeLaunch) starts Claude Desktop to its sign-in screen and/or runs
-    `claude update`, to see whether Claude resolves through the system or by itself.
-    Claude is never signed in.
+    Optionally (-ClaudeLaunch desktop) starts Claude Desktop to its sign-in screen, to see
+    whether it resolves through the system or by itself. Claude is never signed in, and
+    the kit refuses to launch it while any Claude process is already running.
+
+    THIS KIT CHANGES SYSTEM STATE (DNS Client log, audit policy, pktmon, DNS cache
+    flushes) and is meant for a disposable test VM only: it refuses to run without
+    -ConfirmTestVm. On an everyday computer use `ClaudeGuard.exe --diagnose` (read-only).
 
     Scenario "listeners" (D-026): samples the listening TCP/UDP sockets of Claude's
     processes (and their child processes) every 2 s for -ListenMinutes, while you use
@@ -36,15 +40,23 @@ param(
     # Free text naming the proxy state you set up, e.g. none, clash-tun, v2rayn-singbox-tun,
     # v2rayn-xray-tun, v2rayn-xray-singbox, v2rayn-xray-tun-blockleak-dns.
     [string]$Label = "unlabelled",
-    [ValidateSet("none", "desktop", "cli", "both")] [string]$ClaudeLaunch = "none",
+    # "cli" (claude update) was removed: that command installs updates, it is not a check.
+    [ValidateSet("none", "desktop")] [string]$ClaudeLaunch = "none",
     [int]$ListenMinutes = 5,
     [string[]]$ClaudeProcessNames = @("claude", "Claude"),
     [string]$OutDir = (Join-Path $PSScriptRoot "results"),
-    [switch]$NoPackage
+    [switch]$NoPackage,
+    # Required: confirms this is a disposable test VM (see the description above).
+    [switch]$ConfirmTestVm
 )
 
 $ErrorActionPreference = "Stop"
-$KitVersion = "0.1"
+if (-not $ConfirmTestVm) {
+    Write-Host "This kit changes system logging, audit and packet-monitor settings and flushes the DNS cache." -ForegroundColor Yellow
+    Write-Host "Run it only in a disposable test VM, with -ConfirmTestVm. On an everyday computer use: ClaudeGuard.exe --diagnose" -ForegroundColor Yellow
+    exit 2
+}
+$KitVersion = "0.2"
 $Probe = Join-Path $PSScriptRoot "bin\ClaudeGuard.TestProbe.exe"
 $Names = @("api.anthropic.com", "claude.ai", "statsig.anthropic.com", "www.msftconnecttest.com")
 $NameWhitelist = '(^|\.)(anthropic\.com|claude\.ai|claude\.com|msftconnecttest\.com)\.?$'
@@ -125,15 +137,22 @@ function Dns-Scenario {
     $logWasEnabled = (Get-WinEvent -ListLog $DnsLog).IsEnabled
     $auditWas = Get-AuditSetting
     $pids = @{}
+    $ourFilters = $false; $ourSession = $false
     try {
         wevtutil sl $DnsLog /e:true | Out-Null
         auditpol /set /subcategory:$AuditConnection /success:enable /failure:enable | Out-Null
-        pktmon filter remove | Out-Null
-        pktmon filter add cg-dns -p 53 | Out-Null
-        pktmon filter add cg-dot -p 853 | Out-Null
-        $pkt = pktmon start --capture --counters-only --comp nics 2>&1 | Out-String
-        $r.pktmonStartExit = $LASTEXITCODE
-        if ($LASTEXITCODE -ne 0) { Note ("pktmon start failed ($LASTEXITCODE): " + (Scrub $pkt).Trim()) }
+        # pktmon has no per-filter removal: touch it only when nobody else uses it.
+        $existing = @(pktmon filter list 2>&1 | Where-Object { $_ -match '^\s*\d+\s+\S' }).Count
+        if ($existing -gt 0) {
+            Note "pktmon already has $existing filter(s): pktmon counters skipped, existing filters left alone"
+        } else {
+            pktmon filter add cg-dns -p 53 | Out-Null
+            pktmon filter add cg-dot -p 853 | Out-Null
+            $ourFilters = $true
+            $pkt = pktmon start --capture --counters-only --comp nics 2>&1 | Out-String
+            $r.pktmonStartExit = $LASTEXITCODE
+            if ($LASTEXITCODE -eq 0) { $ourSession = $true } else { Note ("pktmon start failed ($LASTEXITCODE, a session may already be running; left alone): " + (Scrub $pkt).Trim()) }
+        }
         $start = Get-Date
         Start-Sleep -Seconds 1
 
@@ -149,17 +168,15 @@ function Dns-Scenario {
             }
         }
 
-        if ($ClaudeLaunch -in @("desktop", "both")) { $r.claudeDesktop = Launch-Desktop $pids }
-        if ($ClaudeLaunch -in @("cli", "both")) { $r.claudeCli = Launch-Cli $pids }
+        if ($ClaudeLaunch -eq "desktop") { $r.claudeDesktop = Launch-Desktop $pids }
 
         Start-Sleep -Seconds 2
         $end = Get-Date
-        $counters = pktmon counters 2>&1 | Out-String
-        $r.pktmonCounters = Scrub $counters
+        if ($ourSession) { $r.pktmonCounters = Scrub (pktmon counters 2>&1 | Out-String) }
     }
     finally {
-        pktmon stop | Out-Null
-        pktmon filter remove | Out-Null
+        if ($ourSession) { pktmon stop | Out-Null }
+        if ($ourFilters) { pktmon filter remove | Out-Null }   # only ours existed (checked above)
         if ($auditWas -notmatch "Success") { auditpol /set /subcategory:$AuditConnection /success:disable | Out-Null }
         if ($auditWas -notmatch "Failure") { auditpol /set /subcategory:$AuditConnection /failure:disable | Out-Null }
         if (-not $logWasEnabled) { wevtutil sl $DnsLog /e:false | Out-Null }
@@ -245,6 +262,11 @@ function Find-ClaudeDesktop {
 function Start-Desktop {
     $exe = Find-ClaudeDesktop
     if (-not $exe) { Note "Claude Desktop not found: desktop launch skipped"; return $null }
+    # Closing "new" Claude processes afterwards is only safe if none ran before.
+    if (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $ClaudeProcessNames -contains $_.ProcessName }).Count -gt 0) {
+        Note "Claude is already running: launch skipped (the kit only closes Claude processes it started itself)"
+        return $null
+    }
     $before = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     Start-Process $exe | Out-Null
     return ,$before
@@ -268,19 +290,6 @@ function Launch-Desktop($pids) {
     return @{ launched = $true; processes = $n }
 }
 
-function Launch-Cli($pids) {
-    $cli = Get-Command claude -ErrorAction SilentlyContinue
-    if (-not $cli) { $c = Join-Path $env:USERPROFILE ".local\bin\claude.exe"; if (Test-Path $c) { $cli = Get-Item $c } }
-    if (-not $cli) { Note "Claude Code CLI not found: cli launch skipped"; return @{ launched = $false } }
-    $path = if ($cli.Source) { $cli.Source } else { $cli.FullName }
-    Note "Running 'claude update' (update check only; no sign-in)"
-    $p = Start-Process $path -ArgumentList "update" -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $Run "cli.out") -RedirectStandardError (Join-Path $Run "cli.err")
-    $pids[[int]$p.Id] = "claude(cli)"
-    if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Note "claude update timed out after 120 s" }
-    Remove-Item (Join-Path $Run "cli.out"), (Join-Path $Run "cli.err") -ErrorAction SilentlyContinue
-    return @{ launched = $true; exitCode = $p.ExitCode }
-}
-
 function Claude-ProcessTree {
     $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
     $roots = @($all | Where-Object { $ClaudeProcessNames -contains ($_.Name -replace '\.exe$', '') })
@@ -298,7 +307,7 @@ function Claude-ProcessTree {
 
 function Listener-Scenario {
     $desktopBefore = $null
-    if ($ClaudeLaunch -in @("desktop", "both")) {
+    if ($ClaudeLaunch -eq "desktop") {
         Note "Starting Claude Desktop; leave it at the sign-in screen (do NOT sign in)"
         $desktopBefore = Start-Desktop
         Start-Sleep -Seconds 10

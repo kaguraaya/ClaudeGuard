@@ -10,6 +10,22 @@ using Microsoft.Extensions.Options;
 using Serilog;
 using Serilog.Events;
 
+// --- Read-only modes: run before anything below creates log files or an event source ---
+if (args.Contains("--diagnose", StringComparer.OrdinalIgnoreCase))
+{
+    // Host-Safe diagnostics: changes nothing, sends nothing, starts nothing (see HostSafeDiagnostics).
+    return ClaudeGuard.HostSafe.HostSafeDiagnostics.Run(args);
+}
+
+if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
+{
+    // v0.2 preview, read-only: what the proxy clients actually run. Does not change protection.
+    var observations = ClaudeGuard.Adapters.ProxyObserver.ObserveAll(ClaudeGuard.Adapters.SystemSnapshot.Take());
+    Console.WriteLine(JsonSerializer.Serialize(new { observations, note = "Read-only preview (v0.2): not used for permits yet." },
+        new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
+    return 0;
+}
+
 var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
 var logDirectory = Path.Combine(programData, "ClaudeGuard", "logs");
 Directory.CreateDirectory(logDirectory);
@@ -55,15 +71,6 @@ Log.Logger = loggerConfig.CreateLogger();
 if (args.Contains("--status", StringComparer.OrdinalIgnoreCase))
 {
     return RunStatus();
-}
-
-if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
-{
-    // v0.2 preview, read-only: what the proxy clients actually run. Does not change protection.
-    var observations = ClaudeGuard.Adapters.ProxyObserver.ObserveAll(ClaudeGuard.Adapters.SystemSnapshot.Take());
-    Console.WriteLine(JsonSerializer.Serialize(new { observations, note = "Read-only preview (v0.2): not used for permits yet." },
-        new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
-    return 0;
 }
 
 if (args.Contains("--uninstall-wfp", StringComparer.OrdinalIgnoreCase))

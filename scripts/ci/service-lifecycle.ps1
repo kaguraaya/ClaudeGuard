@@ -145,7 +145,12 @@ try {
         watchdogSeconds = 60
         loopback = "Strict, nothing allowed (no periodic work)"
         cpuPercentOfOneCore = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100, 4)
+        # The roadmap target (<= 0.1 %) is whole-machine CPU: per-core figure / logical CPUs.
+        logicalCpus = [Environment]::ProcessorCount
+        cpuPercentWholeMachine = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100 / [Environment]::ProcessorCount, 4)
         cpuMs = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalMilliseconds, 1)
+        # Private working set (the roadmap's memory target) and private bytes are different counters.
+        privateWorkingSetMB = [math]::Round(((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$svcPid").WorkingSetPrivate) / 1MB, 1)
         privateMemoryMB = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
         workingSetMB = [math]::Round($p.WorkingSet64 / 1MB, 1)
         handles = $p.HandleCount
