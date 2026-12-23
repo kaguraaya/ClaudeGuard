@@ -37,14 +37,19 @@ to its sign-in screen for 30 s), `-ClaudeLaunch cli` (`claude update`), or `both
 
 ## D-026: listener inventory
 
-Start Claude Desktop and/or Claude Code and use them as usual (IDE integration, MCP,
-sign-in if this is your own machine), then:
+In the test VM, with Claude never signed in:
 
 ```powershell
-.\Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 10
+.\Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 5 -ClaudeLaunch desktop -Label clash-tun
 ```
 
-The inventory is read-only and can also run on your everyday machine.
+The kit starts Claude Desktop, leaves it at its sign-in screen while it samples, then
+closes the processes it started. To include the CLI, run `claude` in another window
+meanwhile and leave it at its sign-in prompt. Listeners that only appear after sign-in
+(OAuth callback, MCP, IDE integration) are not covered by this run.
+
+The inventory is read-only; without `-ClaudeLaunch` it samples whatever Claude processes
+are already running.
 
 ## What is collected (and what is not)
 

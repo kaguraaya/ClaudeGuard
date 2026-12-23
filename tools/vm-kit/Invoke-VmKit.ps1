@@ -240,19 +240,32 @@ function Find-ClaudeDesktop {
     return $null
 }
 
-function Launch-Desktop($pids) {
+# Starts Claude Desktop (never signs in). Returns the ids of processes that existed before,
+# so Stop-Desktop closes only the Claude processes this kit started.
+function Start-Desktop {
     $exe = Find-ClaudeDesktop
-    if (-not $exe) { Note "Claude Desktop not found: desktop launch skipped"; return @{ launched = $false } }
-    Note "Starting Claude Desktop to its sign-in screen for 30 s (do NOT sign in)"
+    if (-not $exe) { Note "Claude Desktop not found: desktop launch skipped"; return $null }
     $before = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     Start-Process $exe | Out-Null
-    Start-Sleep -Seconds 30
+    return ,$before
+}
+
+function Stop-Desktop($before, $pids) {
     $new = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id -and $ClaudeProcessNames -contains $_.ProcessName })
-    foreach ($p in $new) { $pids[[int]$p.Id] = "Claude(desktop)" }
+    if ($pids) { foreach ($p in $new) { $pids[[int]$p.Id] = "Claude(desktop)" } }
     foreach ($p in $new) { $null = $p.CloseMainWindow() }
     Start-Sleep -Seconds 5
     foreach ($p in $new) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
-    return @{ launched = $true; processes = $new.Count }
+    return $new.Count
+}
+
+function Launch-Desktop($pids) {
+    Note "Starting Claude Desktop to its sign-in screen for 30 s (do NOT sign in)"
+    $before = Start-Desktop
+    if ($null -eq $before) { return @{ launched = $false } }
+    Start-Sleep -Seconds 30
+    $n = Stop-Desktop $before $pids
+    return @{ launched = $true; processes = $n }
 }
 
 function Launch-Cli($pids) {
@@ -284,7 +297,13 @@ function Claude-ProcessTree {
 }
 
 function Listener-Scenario {
-    Write-Host "== Listener inventory: use Claude normally for $ListenMinutes minute(s)" -ForegroundColor Cyan
+    $desktopBefore = $null
+    if ($ClaudeLaunch -in @("desktop", "both")) {
+        Note "Starting Claude Desktop; leave it at the sign-in screen (do NOT sign in)"
+        $desktopBefore = Start-Desktop
+        Start-Sleep -Seconds 10
+    }
+    Write-Host "== Listener inventory for $ListenMinutes minute(s) (Claude must be running; do NOT sign in inside the VM)" -ForegroundColor Cyan
     $seen = @{}
     $deadline = (Get-Date).AddMinutes($ListenMinutes)
     $samples = 0
@@ -304,6 +323,7 @@ function Listener-Scenario {
         $samples++
         Start-Sleep -Seconds 2
     }
+    if ($null -ne $desktopBefore) { $null = Stop-Desktop $desktopBefore $null }
     $list = @($seen.Keys | Sort-Object | ForEach-Object {
         $p = $_ -split '\|'
         [ordered]@{ protocol = $p[0]; address = $p[1]; port = [int]$p[2]; process = $p[3]; first = $seen[$_].first; last = $seen[$_].last; samples = $seen[$_].samples
