@@ -160,7 +160,8 @@ public sealed class ClaudeAppMonitor : IDisposable
         try
         {
             // Event-driven (kernel process trace), filtered to claude.exe by WMI.
-            var query = new WqlEventQuery("SELECT ProcessID FROM Win32_ProcessStartTrace WHERE ProcessName = 'claude.exe'");
+            // (The parser of WqlEventQuery(string) accepts only "SELECT *"; build it from parts.)
+            var query = new WqlEventQuery("Win32_ProcessStartTrace", "ProcessName = 'claude.exe'");
             var scope = new ManagementScope(@"\\.\root\cimv2", new ConnectionOptions { EnablePrivileges = true });
             var watcher = new ManagementEventWatcher(scope, query);
             watcher.EventArrived += (_, e) =>
