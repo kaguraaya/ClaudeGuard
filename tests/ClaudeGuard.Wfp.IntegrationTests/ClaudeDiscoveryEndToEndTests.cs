@@ -169,7 +169,7 @@ public sealed class ClaudeDiscoveryEndToEndTests : IDisposable
             : AuthenticodeSigner.Verify(p));
         using var m = monitor;
         using var e = enforcement;
-        Environment2.Observe(nameof(ProcessStartFallback_RegistersASignedClaudeStartedFromAnUnlistedFolder), "processStartWatch", monitor.ProcessStartWatchActive);
+        Environment2.Observe(nameof(ProcessStartFallback_RegistersASignedClaudeStartedFromAnUnlistedFolder), "processStartWatch", new { monitor.ProcessStartWatchActive, monitor.ProcessStartWatchProblem });
         Assert.True(monitor.ProcessStartWatchActive);
         Assert.Empty(registry.Current);
 

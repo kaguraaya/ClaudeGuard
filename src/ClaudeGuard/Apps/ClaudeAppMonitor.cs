@@ -44,6 +44,9 @@ public sealed class ClaudeAppMonitor : IDisposable
 
     public bool ProcessStartWatchActive => _starts is not null;
 
+    /// <summary>Why the process-start watch could not start, if it could not.</summary>
+    public string? ProcessStartWatchProblem { get; private set; }
+
     public DiscoveryResult LastScan => Volatile.Read(ref _last);
 
     /// <summary>First scan (synchronous, before the lock is taken), then the watches.</summary>
@@ -158,7 +161,8 @@ public sealed class ClaudeAppMonitor : IDisposable
         {
             // Event-driven (kernel process trace), filtered to claude.exe by WMI.
             var query = new WqlEventQuery("SELECT ProcessID FROM Win32_ProcessStartTrace WHERE ProcessName = 'claude.exe'");
-            var watcher = new ManagementEventWatcher(query);
+            var scope = new ManagementScope(@"\\.\root\cimv2", new ConnectionOptions { EnablePrivileges = true });
+            var watcher = new ManagementEventWatcher(scope, query);
             watcher.EventArrived += (_, e) =>
             {
                 var pid = Convert.ToInt32(e.NewEvent["ProcessID"], System.Globalization.CultureInfo.InvariantCulture);
@@ -173,9 +177,10 @@ public sealed class ClaudeAppMonitor : IDisposable
             watcher.Start();
             _starts = watcher;
         }
-        catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or PlatformNotSupportedException)
         {
-            _log($"Process-start watch unavailable ({ex.Message}); unlisted locations are covered by the watchdog rescan only");
+            ProcessStartWatchProblem = $"{ex.GetType().Name} 0x{ex.HResult:X8}: {ex.Message}";
+            _log($"Process-start watch unavailable ({ProcessStartWatchProblem}); unlisted locations are covered by the watchdog rescan only");
         }
     }
 
