@@ -3,11 +3,13 @@ using System.Text.Json.Serialization;
 
 namespace ClaudeGuard.Adapters;
 
-// v0.2 adapters, first step: read-only observation of what the proxy clients are actually
-// running. Nothing here grants permits yet; ProtectionController still uses the configured
-// verifier. Sources: process list (name, path, start time, file version), network
-// adapters (alias, state, index) and whitelisted configuration fields. No controller,
-// secret, node, subscription or connection data is read.
+// v0.2 adapters: read-only observation of what the proxy clients are actually running.
+// Sources: process list (name, path, start time, file version), network adapters (alias,
+// state, index), whitelisted configuration fields and, since step 2, the cores' local
+// Clash-compatible controllers (GET only, whitelisted fields; see ControllerProbe).
+// No secret, node, subscription, rule or connection data is read. Observations grant
+// permits only through AdapterPathVerifier, and only when Protection:Path:Source is
+// "Adapters".
 
 [JsonConverter(typeof(JsonStringEnumConverter<ProxyClient>))]
 public enum ProxyClient { ClashVergeRev, V2rayN }
@@ -43,6 +45,28 @@ public enum PathVerdict
     SystemProxyOnly,
     /// <summary>Not enough facts (settings unreadable, unknown combination, ...).</summary>
     Unknown,
+    /// <summary>The core runs but its controller says traffic goes out DIRECT (mode "direct", or the global selection ends at DIRECT).</summary>
+    CoreDirect,
+}
+
+/// <summary>Which kinds of evidence an observation actually checked (D-034: categorical, no numeric confidence).</summary>
+[Flags]
+[JsonConverter(typeof(JsonStringEnumConverter<EvidenceCheck>))]
+public enum EvidenceCheck
+{
+    None = 0,
+    /// <summary>Client and core processes (name, path, start time).</summary>
+    Processes = 1,
+    /// <summary>The TUN adapter's presence and state.</summary>
+    TunAdapter = 2,
+    /// <summary>Whitelisted client settings (v2rayN guiNConfig.json).</summary>
+    ClientSettings = 4,
+    /// <summary>The core's controller answered, from an endpoint owned by the core.</summary>
+    Controller = 8,
+    /// <summary>Mode ("rule" / "global" / "direct") read from the controller.</summary>
+    Mode = 16,
+    /// <summary>In global mode: where the selection ends (proxy or DIRECT).</summary>
+    GlobalSelection = 32,
 }
 
 public sealed record CoreProcess(string Name, int Pid, DateTime? StartUtc, string? Path, string? FileVersion);
@@ -64,7 +88,20 @@ public sealed record ProxyObservation(
     IReadOnlyList<string> Facts,
     IReadOnlyList<string> Unknowns,
     string Source,
-    DateTime ObservedUtc);
+    DateTime ObservedUtc)
+{
+    /// <summary>The core's controller, if it answered (whitelisted fields).</summary>
+    public ControllerFact? Controller { get; init; }
+
+    /// <summary>What was actually checked; anything not listed is unknown, never assumed.</summary>
+    public EvidenceCheck Checked { get; init; }
+
+    /// <summary>Local proxy ports the client exposes (from the controller or whitelisted settings); ownership is checked by the verifier.</summary>
+    public IReadOnlyList<ushort> ProxyPorts { get; init; } = [];
+
+    /// <summary>After this time the observation must be taken again before it may justify a permit.</summary>
+    public DateTime? ExpiresUtc { get; init; }
+}
 
 /// <summary>Read-only system facts the classifiers work from; injectable for tests.</summary>
 public sealed record SystemSnapshot(IReadOnlyList<CoreProcess> Processes, IReadOnlyList<NetworkAdapterFact> Adapters, DateTime TakenUtc)

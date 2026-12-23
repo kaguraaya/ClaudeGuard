@@ -87,6 +87,23 @@ public class ProtectionControllerTests
     }
 
     [Fact]
+    public async Task ExpiredEvidence_NeverGrants_AndRevokesAnExistingPermit()
+    {
+        var (c, e, v) = Create();
+        v.Next = Port7890 with { ExpiresUtc = DateTime.UtcNow.AddMinutes(1) };
+        await c.StartAsync(Ct);
+        Assert.Equal(ProtectionState.PathPermitted, c.Status.State);
+
+        // A verification that took longer than its evidence lives (e.g. a hung controller).
+        v.Next = Port7890 with { ExpiresUtc = DateTime.UtcNow.AddSeconds(-1) };
+        await c.ReevaluateAsync("test", Ct);
+        Assert.Equal(ProtectionState.Blocked, c.Status.State);
+        Assert.Empty(c.PermittedProxyPorts);
+        Assert.Contains(c.Status.Evidence.Notes, n => n.Contains("expired", StringComparison.Ordinal));
+        Assert.Equal("revoke", e.Calls[^1]);
+    }
+
+    [Fact]
     public async Task StablePath_IsGranted_AfterSecondVerification()
     {
         var (c, e, v) = Create();
@@ -218,6 +235,29 @@ public class ProtectionControllerTests
         e.Intact = true;
         await c.RepairLockAsync("test", Ct);
         Assert.Equal(ProtectionState.Blocked, c.Status.State);
+    }
+}
+
+public class ExpiryTimerTests
+{
+    [Fact]
+    public async Task FiresOnce_AtTheScheduledTime_AndCanBeCancelledOrReplaced()
+    {
+        var fired = 0;
+        using var timer = new ExpiryTimer(() => { Interlocked.Increment(ref fired); return Task.CompletedTask; });
+        timer.Schedule(DateTime.UtcNow.AddMilliseconds(100));
+        await Task.Delay(600, TestContext.Current.CancellationToken);
+        Assert.Equal(1, fired);
+
+        timer.Schedule(DateTime.UtcNow.AddMilliseconds(200));
+        timer.Schedule(null);
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        Assert.Equal(1, fired);
+
+        timer.Schedule(DateTime.UtcNow.AddSeconds(30));
+        timer.Schedule(DateTime.UtcNow.AddSeconds(-1));
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Equal(2, fired);
     }
 }
 

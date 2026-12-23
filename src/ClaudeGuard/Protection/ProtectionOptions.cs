@@ -43,6 +43,18 @@ public sealed class ProtectionOptions
 /// </summary>
 public sealed class PathVerificationOptions
 {
+    /// <summary>
+    /// "Configured" (default): the lab lists below. "Adapters" (v0.2, opt-in): evidence from
+    /// Clash Verge Rev / v2rayN observation and their local controllers; the lists below are
+    /// then ignored. Anything else is treated as "Configured".
+    /// </summary>
+    public string Source { get; set; } = "Configured";
+
+    /// <summary>Adapter evidence is re-taken after this many seconds (mode switches raise no system event). 2–60.</summary>
+    public int EvidenceTtlSeconds { get; set; } = 5;
+
+    public bool UsesAdapters => string.Equals(Source, "Adapters", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Exact interface aliases (e.g. a TUN adapter's name) that count as a verified path while up.</summary>
     public List<string> TunInterfaceAliases { get; set; } = [];
 

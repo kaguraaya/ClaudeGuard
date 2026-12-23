@@ -163,7 +163,35 @@ public static class V2rayNClassifier
     public const string SingBoxTunAlias = "singbox_tun";
     public const string XrayTunAlias = "xray_tun";
 
-    public static ProxyObservation? Classify(SystemSnapshot snapshot, Func<string, (V2rayNSettings? Settings, string? Problem)> readSettings)
+    /// <summary>v2rayN's default socks/mixed port when its settings carry none.</summary>
+    public const int DefaultSocksPort = 10808;
+
+    /// <summary>
+    /// The port v2rayN itself uses for sing-box's Clash API: socks port + 5 (api2), plus one
+    /// while TUN is on (v2rayN AppManager.StatePort2). v2rayN moves it to a random free port
+    /// when that one is busy; the probe then finds a stranger or nothing and the controller
+    /// stays unknown. No other port is ever tried.
+    /// </summary>
+    public static ushort ControllerPort(V2rayNSettings s)
+    {
+        var socks = s.Inbounds.FirstOrDefault(i => i.Protocol.Equals("socks", StringComparison.OrdinalIgnoreCase)).LocalPort;
+        return (ushort)Math.Clamp((socks > 0 ? socks : DefaultSocksPort) + 5 + (s.EnableTun ? 1 : 0), 1, 65535);
+    }
+
+    /// <summary>The sing-box core started by v2rayN (if exactly one runs) and v2rayN's settings.</summary>
+    public static (CoreProcess? SingBox, V2rayNSettings? Settings) SingBoxCoreAndSettings(SystemSnapshot snapshot, Func<string, (V2rayNSettings? Settings, string? Problem)> readSettings)
+    {
+        var (gui, guiDir, cores) = Find(snapshot);
+        var singBox = cores.Where(c => c.Name.StartsWith("sing-box", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (gui is null || guiDir is null || singBox.Count != 1)
+        {
+            return (null, null);
+        }
+
+        return (singBox[0], readSettings(guiDir).Settings);
+    }
+
+    private static (CoreProcess? Gui, string? GuiDir, List<CoreProcess> Cores) Find(SystemSnapshot snapshot)
     {
         var gui = snapshot.Processes.FirstOrDefault(p => p.Name.Equals("v2rayN", StringComparison.OrdinalIgnoreCase));
         var guiDir = gui?.Path is { } gp ? WinPath.Directory(gp) : null;
@@ -171,9 +199,26 @@ public static class V2rayNClassifier
         // Cores started by this v2rayN live under <StartupPath>\bin\. Without the GUI's path,
         // any xray / sing-box counts, and the observation says so.
         var cores = snapshot.Processes.Where(p => IsCore(p.Name) && (guiDir is null || p.Path is null || WinPath.IsUnder(p.Path, guiDir + "\\bin"))).ToList();
+        return (gui, guiDir, cores);
+    }
+
+    public static ProxyObservation? Classify(
+        SystemSnapshot snapshot,
+        Func<string, (V2rayNSettings? Settings, string? Problem)> readSettings,
+        ControllerFact? singBoxController = null,
+        string? singBoxControllerProblem = null)
+    {
+        var (gui, guiDir, cores) = Find(snapshot);
         if (gui is null && cores.Count == 0)
         {
             return null;
+        }
+
+        var check = EvidenceCheck.Processes;
+        if (singBoxController is not null && !cores.Any(c => c.Pid == singBoxController.ServerPid && c.Name.StartsWith("sing-box", StringComparison.OrdinalIgnoreCase)))
+        {
+            singBoxControllerProblem = "controller answered from a process that is not v2rayN's sing-box core";
+            singBoxController = null;
         }
 
         var facts = new List<string>();
@@ -195,6 +240,10 @@ public static class V2rayNClassifier
             if (problem is not null)
             {
                 unknowns.Add(problem);
+            }
+            else if (s is not null)
+            {
+                check |= EvidenceCheck.ClientSettings;
             }
         }
 
@@ -263,6 +312,7 @@ public static class V2rayNClassifier
             {
                 var matches = snapshot.Adapters.Where(a => a.Alias.Equals(expectedAlias, StringComparison.OrdinalIgnoreCase)).ToList();
                 tun = matches.Count == 1 ? matches[0] : null;
+                check |= EvidenceCheck.TunAdapter;
                 var coreForTun = combination == TunCombination.XrayTun ? xray : singBox;
                 verdict = coreForTun && tun is { Up: true } ? PathVerdict.TunUp : PathVerdict.TunExpectedButDown;
                 facts.Add(matches.Count switch
@@ -274,22 +324,55 @@ public static class V2rayNClassifier
             }
         }
 
+        var proxyPorts = new List<ushort>();
         if (settings is not null)
         {
             var socks = settings.Inbounds.FirstOrDefault(i => i.Protocol.Equals("socks", StringComparison.OrdinalIgnoreCase));
             if (socks.LocalPort > 0)
             {
-                facts.Add($"configured socks base port {socks.LocalPort} (v2rayN may move ports when busy; ownership not checked here)");
+                proxyPorts.Add((ushort)socks.LocalPort);
+                facts.Add($"configured mixed (socks/http) port {socks.LocalPort}");
             }
         }
 
-        if (verdict == PathVerdict.TunUp)
+        if (singBox)
         {
-            unknowns.Add("routing rules / DIRECT not checked (TUN up does not prove Claude's traffic is proxied)");
+            if (singBoxController is null)
+            {
+                unknowns.Add($"sing-box controller not available ({singBoxControllerProblem ?? "not queried"}): its mode unknown");
+            }
+            else
+            {
+                check |= EvidenceCheck.Controller | (singBoxController.Mode is null ? 0 : EvidenceCheck.Mode)
+                    | (singBoxController.GlobalSelection is SelectionOutcome.Proxied or SelectionOutcome.Direct ? EvidenceCheck.GlobalSelection : 0);
+                facts.Add(ClashVergeRevClassifier.Describe(singBoxController));
+                if (singBoxController.RoutesThroughProxy == false)
+                {
+                    verdict = PathVerdict.CoreDirect;
+                }
+                else if (singBoxController.RoutesThroughProxy is null)
+                {
+                    unknowns.Add("sing-box mode not reported or its global selection could not be followed");
+                }
+            }
+        }
+
+        if (xray)
+        {
+            unknowns.Add("Xray has no read-only controller: its routing (DIRECT rules) is not checked");
+        }
+        else if (verdict is PathVerdict.TunUp or PathVerdict.SystemProxyOnly)
+        {
+            unknowns.Add("whether a routing rule sends Claude's domains DIRECT is not checked (rules are not read)");
         }
 
         return new ProxyObservation(ProxyClient.V2rayN, gui?.FileVersion, combination, verdict, cores, tun, facts, unknowns,
-            "processes + adapters + guiNConfig.json (whitelisted fields)", snapshot.TakenUtc);
+            "processes + adapters + guiNConfig.json (whitelisted fields)" + (singBoxController is null ? "" : " + sing-box controller (loopback)"), snapshot.TakenUtc)
+        {
+            Controller = singBoxController,
+            Checked = check,
+            ProxyPorts = proxyPorts,
+        };
     }
 
     /// <summary>guiNConfig.json lives in the program folder, or under %LOCALAPPDATA%\v2rayN when that is not writable.</summary>

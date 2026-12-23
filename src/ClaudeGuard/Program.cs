@@ -19,10 +19,17 @@ if (args.Contains("--diagnose", StringComparer.OrdinalIgnoreCase))
 
 if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
 {
-    // v0.2 preview, read-only: what the proxy clients actually run. Does not change protection.
-    var observations = ClaudeGuard.Adapters.ProxyObserver.ObserveAll(ClaudeGuard.Adapters.SystemSnapshot.Take());
-    Console.WriteLine(JsonSerializer.Serialize(new { observations, note = "Read-only preview (v0.2): not used for permits yet." },
-        new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
+    // Read-only: what the proxy clients actually run, including their local controllers
+    // (GET requests on Clash Verge Rev's named pipe and on v2rayN's sing-box API port).
+    // Does not change protection.
+    var observations = await ClaudeGuard.Adapters.ProxyObserver.ObserveAsync(
+        ClaudeGuard.Adapters.SystemSnapshot.Take(), new ClaudeGuard.Adapters.ControllerProbe(),
+        ClaudeGuard.Adapters.V2rayNClassifier.ReadSettingsFor, CancellationToken.None);
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        observations,
+        note = "Read-only. Used for permits only when Protection:Path:Source is \"Adapters\" (opt-in, v0.2).",
+    }, new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
     return 0;
 }
 

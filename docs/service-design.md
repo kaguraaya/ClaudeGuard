@@ -55,12 +55,46 @@ A new listener on the proxy port (core restarted) is noticed by the watchdog.
   is unblocked at the next start; last start / clean stop times.
 - `status.json`: compatibility snapshot for the inherited tray (until it is rewritten).
 
-## Path verification in v0.1
+## Path verification
 
-`ConfiguredPathVerifier` ("lab" evidence): the configured TUN alias exists, is unique and
-up; or the configured loopback port is owned only by the configured proxy-core executable.
-It does **not** prove that traffic goes through a working, non-direct upstream; proxy
-adapters (v0.2) will. Empty configuration = no path = protected apps stay blocked.
+`Protection:Path:Source` picks the verifier on every verification (no restart needed).
+
+`Configured` (default, v0.1 "lab" evidence): the configured TUN alias exists, is unique
+and up; or the configured loopback port is owned only by the configured proxy-core
+executable. It does **not** prove that traffic goes through a working, non-direct
+upstream. Empty configuration = no path = protected apps stay blocked.
+
+`Adapters` (v0.2, opt-in): `AdapterPathVerifier`.
+
+1. Snapshot of the fixed set of client/core process names, network adapters, and
+   v2rayN's whitelisted settings.
+2. Controllers, local IPC only, GET only: Mihomo on named pipes starting with
+   `verge-mihomo` whose server process (`GetNamedPipeServerProcessId`) is a running core;
+   sing-box on exactly the port v2rayN uses (`socks + 5`, `+1` while TUN is on), only while
+   owned solely by that core (re-checked right before connecting). `/version`, `/configs`
+   (mode, TUN switch and device, proxy ports) and, in global mode, `/proxies/GLOBAL`
+   followed through groups (type and selection only) to see whether it ends at DIRECT.
+3. Decision, positive evidence only:
+
+| Observation | TUN permit | Local proxy port permit |
+|---|---|---|
+| Controller answers, mode `rule`, TUN on, adapter up | yes | if owned by that core |
+| Mode `direct`, or global selection ends at DIRECT | no | no |
+| Global selection cannot be followed | no | no |
+| Mihomo / v2rayN sing-box-only: controller silent | no | no |
+| v2rayN Xray main + sing-box TUN (combination B), front core down | no (TUN down) | yes, Xray owns it (Xray routing not checked) |
+| v2rayN Xray TUN (combination C) | never | yes, if owned by Xray |
+| Port also owned by any other process | — | no |
+
+4. The fingerprint holds the TUN LUID, the core's pid and start time, port owners and the
+   mode: any change revokes at once; a new permit waits for the stability window.
+5. `ExpiresUtc` = now + `EvidenceTtlSeconds` (default 5 s) while a permit depends on the
+   evidence, up to 30 s otherwise; the service re-verifies at expiry. Evidence that
+   expired before it could be applied never grants. An unchanged outcome is written to
+   the status file and the log at most once a minute.
+
+Not checked (stated in the status notes, never assumed): rule-level DIRECT for Claude's
+domains (rules are not read), Xray's routing, upstream health.
 
 ## Uninstall
 

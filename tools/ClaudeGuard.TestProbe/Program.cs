@@ -22,6 +22,12 @@
 //                                  the DNS Client service), like most native apps; prints
 //                                  ok, the number of addresses and the time, not the
 //                                  addresses themselves
+//   fake-clash <pipeName> <modeFile>
+//                                  stand-in for a Mihomo core (tests copy the probe as
+//                                  verge-mihomo.exe): a TCP echo server on 127.0.0.1 (the
+//                                  "mixed port", printed) and a Clash-style controller on
+//                                  the named pipe that answers GET /version and /configs,
+//                                  reading the mode from <modeFile> on every request
 //
 // Output is one JSON object per line: {"op":..,"ok":..,"socketError":..,"ms":..}.
 // socketError is the WinSock error name (e.g. AccessDenied when WFP blocks a connect).
@@ -48,6 +54,72 @@ if (args.Length is 2 or 3 && args[0] == "resolve")
         Console.WriteLine($"{{\"op\":\"resolve\",\"ok\":false,\"socketError\":\"{error}\",\"ms\":{sw.ElapsedMilliseconds}}}");
         return 1;
     }
+}
+
+if (args.Length == 3 && args[0] == "fake-clash")
+{
+    var proxy = new TcpListener(IPAddress.Loopback, 0);
+    proxy.Start();
+    var mixedPort = ((IPEndPoint)proxy.LocalEndpoint).Port;
+    _ = Task.Run(async () =>
+    {
+        while (true)
+        {
+            var c = await proxy.AcceptTcpClientAsync();
+            _ = Task.Run(async () =>
+            {
+                using (c)
+                {
+                    var buffer = new byte[256];
+                    var stream = c.GetStream();
+                    int n;
+                    try { while ((n = await stream.ReadAsync(buffer)) > 0) await stream.WriteAsync(buffer.AsMemory(0, n)); }
+                    catch (IOException) { }
+                }
+            });
+        }
+    });
+
+    _ = Task.Run(async () =>
+    {
+        while (true)
+        {
+            var pipe = new System.IO.Pipes.NamedPipeServerStream(args[1], System.IO.Pipes.PipeDirection.InOut,
+                System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+            await pipe.WaitForConnectionAsync();
+            _ = Task.Run(async () =>
+            {
+                await using (pipe)
+                {
+                    var reader = new StreamReader(pipe, System.Text.Encoding.ASCII, false, 1024, leaveOpen: true);
+                    try
+                    {
+                        while (await reader.ReadLineAsync() is { Length: > 0 } line)
+                        {
+                            while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+                            var mode = File.ReadAllText(args[2]).Trim();
+                            var body = line.Split(' ')[1] switch
+                            {
+                                "/version" => "{\"meta\":true,\"version\":\"fake-mihomo\"}",
+                                "/configs" => $"{{\"mode\":\"{mode}\",\"mixed-port\":{mixedPort},\"tun\":{{\"enable\":false}}}}",
+                                _ => "{}",
+                            };
+                            var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+                            await pipe.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\n\r\n"));
+                            await pipe.WriteAsync(bytes);
+                            await pipe.FlushAsync();
+                        }
+                    }
+                    catch (IOException) { }
+                }
+            });
+        }
+    });
+
+    Console.WriteLine($"{{\"op\":\"fake-clash\",\"ok\":true,\"port\":{mixedPort}}}");
+    Console.Out.Flush();
+    Thread.Sleep(Timeout.Infinite);
+    return 0;
 }
 
 if (args.Length == 5 && args[0] == "hold-permit")

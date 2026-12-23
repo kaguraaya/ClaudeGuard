@@ -57,17 +57,22 @@ public sealed class ProtectionWorker : BackgroundService
 
         var controller = new ProtectionController(
             new WfpEnforcementAdapter(enforcement),
-            new ConfiguredPathVerifier(() => _options.CurrentValue.Path),
+            new ClaudeGuard.Adapters.SelectingPathVerifier(
+                () => _options.CurrentValue.Path,
+                new ConfiguredPathVerifier(() => _options.CurrentValue.Path),
+                new ClaudeGuard.Adapters.AdapterPathVerifier(() => _options.CurrentValue.Path)),
             () => apps,
             TimeSpan.FromMilliseconds(Math.Clamp(options.StabilityWindowMs, 0, 30_000)),
             m => _logger.LogInformation("{Message}", m));
         using var reverify = new Debouncer(TimeSpan.FromMilliseconds(500), () => controller.ReevaluateAsync("network change", stoppingToken));
         using var ownerExit = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("path owner exited", stoppingToken));
         using var owners = new OwnerWatch(ownerExit.Signal);
+        using var expiry = new ExpiryTimer(() => controller.ReevaluateAsync("evidence expired", stoppingToken));
         controller.Changed += s =>
         {
             Publish(s, notes);
             owners.Watch(s.Evidence.Owners);
+            expiry.Schedule(s.Evidence.ExpiresUtc);
         };
 
         await controller.StartAsync(stoppingToken).ConfigureAwait(false);
@@ -128,8 +133,21 @@ public sealed class ProtectionWorker : BackgroundService
         }
     }
 
+    private string _lastPublished = string.Empty;
+    private DateTime _lastPublishedUtc;
+
     private void Publish(ProtectionStatus status, IReadOnlyList<string> notes)
     {
+        // Adapter evidence is re-verified every few seconds; an unchanged outcome is written
+        // and logged at most once a minute (status file freshness), changes at once.
+        var key = $"{status.State}|{status.Evidence.Fingerprint}|{string.Join(";", status.Evidence.Notes)}|{string.Join(";", status.Problems)}";
+        if (key == _lastPublished && status.Utc - _lastPublishedUtc < TimeSpan.FromSeconds(55))
+        {
+            return;
+        }
+
+        _lastPublished = key;
+        _lastPublishedUtc = status.Utc;
         try
         {
             ProtectionFiles.WriteStatus(status, notes);
@@ -156,6 +174,55 @@ public sealed class ProtectionWorker : BackgroundService
         else
         {
             _logger.LogInformation("Protection state {State} (generation {Generation}): {Reason}", status.State, status.Generation, status.Reason);
+        }
+    }
+}
+
+/// <summary>Runs an action once at a given time; scheduling again replaces the previous time.</summary>
+public sealed class ExpiryTimer(Func<Task> action) : IDisposable
+{
+    private readonly Lock _gate = new();
+    private Timer? _timer;
+    private bool _disposed;
+
+    public void Schedule(DateTime? utc)
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _timer ??= new Timer(_ => _ = Run(), null, Timeout.Infinite, Timeout.Infinite);
+            if (utc is null)
+            {
+                _timer.Change(Timeout.Infinite, Timeout.Infinite);
+                return;
+            }
+
+            var due = utc.Value - DateTime.UtcNow;
+            _timer.Change(due < TimeSpan.Zero ? TimeSpan.Zero : due, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _timer?.Dispose();
+        }
+    }
+
+    private async Task Run()
+    {
+        try
+        {
+            await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 }

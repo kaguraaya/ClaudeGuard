@@ -60,4 +60,19 @@ public class OptionsDefaultsTests
 
         Assert.Empty(options.VpnClientExecutables);
     }
+
+    [Fact]
+    public void PathSource_DefaultsToConfigured_AdapterEvidenceIsOptIn()
+    {
+        var path = new ClaudeGuard.Protection.PathVerificationOptions();
+        Assert.Equal("Configured", path.Source);
+        Assert.False(path.UsesAdapters);
+        Assert.Equal(5, path.EvidenceTtlSeconds);
+
+        // The shipped configuration keeps it that way.
+        var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        Assert.True(File.Exists(shipped), shipped);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+        Assert.Equal("Configured", doc.RootElement.GetProperty("Protection").GetProperty("Path").GetProperty("Source").GetString());
+    }
 }

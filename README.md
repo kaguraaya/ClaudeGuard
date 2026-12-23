@@ -54,6 +54,8 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
   "Backend": "Wfp",                        // "Legacy" = inherited kill switch (not recommended)
   "ProtectedApps": [ "C:\\Path\\To\\claude.exe" ],  // full paths; empty = nothing enforced
   "Path": {
+    "Source": "Configured",                // "Adapters" = v0.2 evidence from Clash Verge Rev / v2rayN (opt-in, below)
+    "EvidenceTtlSeconds": 5,               // Adapters: evidence is re-taken this often
     "TunInterfaceAliases": [ "Mihomo" ],   // a TUN adapter that counts as the verified path while up
     "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
     "ProxyCoreExecutables": [ "C:\\...\\verge-mihomo.exe" ]  // ...owned only by this core
@@ -70,8 +72,23 @@ the blocks; never closes Claude), `--panic-reset`.
 
 Read-only, no elevation needed: `--diagnose [--out report.json]` (Host-Safe report: changes
 nothing, sends nothing, starts nothing; IP addresses appear only as their class; CI
-verifies this on every run) and `--observe-proxy` (v0.2 preview of what the proxy clients
-run; not used for permits yet).
+verifies this on every run) and `--observe-proxy` (what the proxy clients run, including
+what their local controllers report).
+
+**Adapter evidence (v0.2, opt-in: `"Source": "Adapters"`).** Instead of lab lists,
+ClaudeGuard observes Clash Verge Rev / Mihomo and v2rayN and asks their cores' local
+controllers, read-only (GET only, whitelisted fields; never a secret, node, subscription,
+rule or connection): Mihomo over its `verge-mihomo…` named pipe, accepted only if the
+pipe's server process is the running core; sing-box (v2rayN) on the one loopback port
+v2rayN itself uses, accepted only while that core owns it. A permit needs positive
+evidence: a TUN only while its adapter is up **and** the core running it reports that it
+routes through a proxy (mode not `direct`; in `global` mode the selection must end at a
+proxy, not DIRECT); a local proxy port only while it is owned by the client's verified
+core. Xray's own TUN (v2rayN with "legacy protect" off) has no controller and is never
+permitted. Not checked, and listed as such in the status: whether a *rule* sends Claude's
+domains DIRECT, Xray's routing, and upstream health. Mode switches raise no system event,
+so evidence expires after `EvidenceTtlSeconds` and is re-taken; a switch to `direct`
+revokes the permit at the next check (CI proves this with a stand-in core).
 
 ## Roadmap
 

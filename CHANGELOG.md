@@ -36,7 +36,16 @@ at 0.1.0; entries below this one are the upstream project's history.
   service logger is set up (previously every CLI mode created the log directory).
 - v0.2 preview, read-only: `--observe-proxy` reports what Clash Verge Rev / Mihomo and
   v2rayN actually run (cores and versions, TUN combination, TUN adapter state, whitelisted
-  v2rayN settings) and what remains unknown. Not used for permits yet.
+  v2rayN settings) and what remains unknown.
+- v0.2 adapters, step 2: local controllers, read-only (Mihomo named pipe checked against
+  the core's process id; sing-box Clash API on the exact v2rayN port, owned by the core):
+  mode, TUN switch and device, proxy ports, and where a global selection ends. Opt-in
+  `Protection:Path:Source = "Adapters"` turns this into permits on positive evidence only
+  (mode `direct` or a DIRECT global selection never permits; Xray's own TUN never
+  permits); evidence expires after `EvidenceTtlSeconds` and is re-verified, so a mode
+  switch revokes without a system event. Evidence carries what was checked
+  (`EvidenceCheck`) instead of a numeric confidence. CI: named-pipe ownership tests and an
+  end-to-end test with a stand-in `verge-mihomo.exe` against the real WFP enforcement.
 
 ### Changed (v0.1 service)
 

@@ -14,6 +14,9 @@ public sealed record PathEvidence(IReadOnlyList<VerifiedPath> Paths, string Fing
     /// <summary>Processes the evidence depends on (pid, start time); their exit triggers re-verification.</summary>
     public IReadOnlyList<(int Pid, DateTime? StartUtc)> Owners { get; init; } = [];
 
+    /// <summary>If set, the evidence may not justify a permit after this time; the service re-verifies then.</summary>
+    public DateTime? ExpiresUtc { get; init; }
+
     public static PathEvidence None(string why) => new([], string.Empty, "none", [why]);
 
     public bool HasPath => Paths.Count > 0;

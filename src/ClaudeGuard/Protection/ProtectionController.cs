@@ -114,7 +114,7 @@ public sealed class ProtectionController
     public async Task ReevaluateAsync(string reason, CancellationToken cancellationToken)
     {
         var generation = Interlocked.Increment(ref _generation);
-        var first = await _verifier.VerifyAsync(cancellationToken).ConfigureAwait(false);
+        var first = Fresh(await _verifier.VerifyAsync(cancellationToken).ConfigureAwait(false));
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -149,7 +149,7 @@ public sealed class ProtectionController
         }
 
         await _delay(_stability, cancellationToken).ConfigureAwait(false);
-        var second = await _verifier.VerifyAsync(cancellationToken).ConfigureAwait(false);
+        var second = Fresh(await _verifier.VerifyAsync(cancellationToken).ConfigureAwait(false));
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -230,6 +230,12 @@ public sealed class ProtectionController
             return false;
         }
     }
+
+    /// <summary>Evidence that expired before it could be applied (a slow verification) never grants.</summary>
+    private static PathEvidence Fresh(PathEvidence evidence) =>
+        evidence.ExpiresUtc is { } e && e <= DateTime.UtcNow && evidence.HasPath
+            ? new PathEvidence([], string.Empty, evidence.Source, [.. evidence.Notes, "evidence expired before it could be applied"]) { ExpiresUtc = evidence.ExpiresUtc }
+            : evidence;
 
     private EnforcementState? Query()
     {
