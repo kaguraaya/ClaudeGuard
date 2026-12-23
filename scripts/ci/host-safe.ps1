@@ -73,7 +73,9 @@ try {
 
     # Positive controls: a connection by the probe and a process started by pwsh.
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0); $listener.Start()
-    & $Probe tcp 127.0.0.1 $listener.LocalEndpoint.Port 2000 | Out-Null
+    # Started the same way as --diagnose below (own hidden console), so Windows gives it a
+    # console host (conhost.exe) too: the probe itself never starts processes.
+    Start-Process $Probe -ArgumentList "tcp", "127.0.0.1", $listener.LocalEndpoint.Port, "2000" -Wait -WindowStyle Hidden
     $listener.Stop()
     cmd.exe /c exit 0
 
@@ -108,6 +110,9 @@ finally {
 $admin = Get-Content (Join-Path $OutDir "diagnose-admin.json") -Raw | ConvertFrom-Json
 $user = if (Test-Path (Join-Path $OutDir "diagnose-user.json")) { Get-Content (Join-Path $OutDir "diagnose-user.json") -Raw | ConvertFrom-Json } else { $null }
 $isCg = { param($path) $path -and $path -like "*\claudeguard.exe" }
+$conhost = { param($path) $path -like "*\System32\conhost.exe" }
+$probeConhost = @($events | Where-Object { $_.Id -eq 4688 -and $_.Parent -like "*\claudeguard.testprobe.exe" -and (& $conhost $_.NewProcess) }).Count
+$cgChildren = @($events | Where-Object { $_.Id -eq 4688 -and (& $isCg $_.Parent) })
 
 Check "audit positive control: probe connection recorded" (@($events | Where-Object { $_.Id -in 5156, 5158 -and $_.Application -like "*\claudeguard.testprobe.exe" }).Count -gt 0)
 Check "audit positive control: process creation recorded" (@($events | Where-Object { $_.Id -eq 4688 -and $_.NewProcess -like "*\cmd.exe" }).Count -gt 0)
@@ -116,7 +121,11 @@ Check "admin run: reports elevated and queries WFP" ($admin.elevated -eq $true -
 Check "standard-user run: exit 0" ($results.userExit -eq 0) $results.userExit
 Check "standard-user run: not elevated, WFP reported unknown" ($user -and $user.elevated -eq $false -and @($user.unknown | Where-Object { $_ -like "claudeGuard.wfp*Administrator*" }).Count -eq 1)
 Check "no network connection or bind by ClaudeGuard.exe" (@($events | Where-Object { $_.Id -ne 4688 -and (& $isCg $_.Application) }).Count -eq 0)
-Check "no process started by ClaudeGuard.exe" (@($events | Where-Object { $_.Id -eq 4688 -and (& $isCg $_.Parent) }).Count -eq 0) @($events | Where-Object { $_.Id -eq 4688 -and (& $isCg $_.Parent) } | ForEach-Object { $_.NewProcess })
+# Windows starts conhost.exe for every console program given its own console; the control
+# shows it for the probe, which starts no process. Anything else would be ClaudeGuard's.
+Check "control: Windows' console host appears for the test probe too" ($probeConhost -ge 1) $probeConhost
+Check "no process started by ClaudeGuard.exe (OS console host excepted)" (@($cgChildren | Where-Object { -not (& $conhost $_.NewProcess) }).Count -eq 0) @($cgChildren | ForEach-Object { $_.NewProcess })
+Check "at most one console host per --diagnose run" (@($cgChildren | Where-Object { & $conhost $_.NewProcess }).Count -le 2) @($cgChildren).Count
 Check "global network settings unchanged" (Same-Settings $before.settings $after.settings)
 Check "ClaudeGuard WFP objects unchanged" (($before.wfpFilterKeys -join ",") -eq ($after.wfpFilterKeys -join ","))
 Check "pktmon filters unchanged" ($before.pktmonFilters -eq $after.pktmonFilters)
