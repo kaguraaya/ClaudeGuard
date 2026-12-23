@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using ClaudeGuard.Apps;
 using ClaudeGuard.Interop;
 using ClaudeGuard.Models;
 using ClaudeGuard.Wfp;
@@ -36,7 +37,7 @@ public sealed class ProtectionWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var options = _options.CurrentValue;
-        var apps = options.ProtectedApps.Select(AppEgressPolicy.NormalizePath).Distinct(StringComparer.Ordinal).ToList();
+        var registry = new AppRegistry(options.ProtectedApps);
         var notes = new List<string>();
         var residue = ProtectionFiles.LegacyResidue();
         if (residue.Count > 0)
@@ -45,15 +46,37 @@ public sealed class ProtectionWorker : BackgroundService
             _logger.LogWarning("Legacy backend residue found: {Files}", string.Join(", ", residue));
         }
 
-        if (apps.Count == 0)
+        // Claude discovery (opt-in): the first scan runs before the lock, so discovered apps
+        // are blocked by the same EnsureLocked as the configured ones.
+        ClaudeAppMonitor? monitor = null;
+        ProtectionController? controllerRef = null;
+        WfpEnforcement? enforcementRef = null;
+        if (options.Discovery.Enabled)
         {
-            notes.Add("No protected applications configured (Protection:ProtectedApps). Nothing is enforced.");
+            registry.Remember(ProtectionFiles.ReadJournal().ProtectedApps);
+            monitor = new ClaudeAppMonitor(
+                ClaudeAppDiscovery.ForSystem(options.Discovery),
+                registry,
+                change => ApplyAppChangeAsync(change, registry, controllerRef, enforcementRef, stoppingToken),
+                m => _logger.LogInformation("{Message}", m));
+            monitor.Start();
+            notes.Add("Claude discovery is on (Protection:Discovery:Enabled): installed Claude Desktop / Claude Code executables are protected automatically.");
         }
 
-        _logger.LogInformation("WFP backend starting; {Count} protected app(s)", apps.Count);
+        using var monitorScope = monitor;
+        Func<IReadOnlyCollection<string>> apps = () => registry.Current;
+        if (registry.Current.Count == 0)
+        {
+            notes.Add(options.Discovery.Enabled
+                ? "No Claude executables found and none configured. Nothing is enforced until one is installed."
+                : "No protected applications configured (Protection:ProtectedApps). Nothing is enforced.");
+        }
+
+        _logger.LogInformation("WFP backend starting; {Count} protected app(s)", registry.Current.Count);
 
         using var enforcement = WfpEnforcement.Open(_keys);
-        ForgetRemovedApps(enforcement, apps);
+        enforcementRef = enforcement;
+        ForgetRemovedApps(enforcement, [.. registry.Current, .. registry.Lingering]);
 
         var controller = new ProtectionController(
             new WfpEnforcementAdapter(enforcement),
@@ -61,22 +84,23 @@ public sealed class ProtectionWorker : BackgroundService
                 () => _options.CurrentValue.Path,
                 new ConfiguredPathVerifier(() => _options.CurrentValue.Path),
                 new ClaudeGuard.Adapters.AdapterPathVerifier(() => _options.CurrentValue.Path)),
-            () => apps,
+            apps,
             TimeSpan.FromMilliseconds(Math.Clamp(options.StabilityWindowMs, 0, 30_000)),
             m => _logger.LogInformation("{Message}", m));
         using var reverify = new Debouncer(TimeSpan.FromMilliseconds(500), () => controller.ReevaluateAsync("network change", stoppingToken));
         using var ownerExit = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("path owner exited", stoppingToken));
         using var owners = new OwnerWatch(ownerExit.Signal);
         using var expiry = new ExpiryTimer(() => controller.ReevaluateAsync("evidence expired", stoppingToken));
+        controllerRef = controller;
         controller.Changed += s =>
         {
-            Publish(s, notes);
+            Publish(s, [.. notes, .. DiscoveryNotes(monitor, registry)]);
             owners.Watch(s.Evidence.Owners);
             expiry.Schedule(s.Evidence.ExpiresUtc);
         };
 
         await controller.StartAsync(stoppingToken).ConfigureAwait(false);
-        ProtectionFiles.WriteJournal(new Journal { ProtectedApps = apps, LastStartUtc = DateTime.UtcNow });
+        ProtectionFiles.WriteJournal(new Journal { ProtectedApps = [.. registry.Current, .. registry.Lingering], LastStartUtc = DateTime.UtcNow });
 
         using var watcherEngine = WfpEngine.Open($"{_keys.DisplayName} watcher", dynamic: false);
         using var lockRepair = new Debouncer(TimeSpan.FromMilliseconds(200), () => controller.RepairLockAsync("filter change", stoppingToken));
@@ -85,7 +109,7 @@ public sealed class ProtectionWorker : BackgroundService
         using var loopback = new LoopbackGuard(
             enforcement,
             options.Loopback.ToOptions(),
-            () => apps,
+            apps,
             () => controller.PermittedProxyPorts,
             m => _logger.LogInformation("{Message}", m));
         loopback.Start();
@@ -104,6 +128,11 @@ public sealed class ProtectionWorker : BackgroundService
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Clamp(options.WatchdogSeconds, 10, 3600)));
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
+                if (monitor is not null)
+                {
+                    await monitor.ScanAsync("watchdog").ConfigureAwait(false);
+                }
+
                 await controller.RepairLockAsync("watchdog", stoppingToken).ConfigureAwait(false);
                 await controller.ReevaluateAsync("watchdog", stoppingToken).ConfigureAwait(false);
             }
@@ -119,6 +148,52 @@ public sealed class ProtectionWorker : BackgroundService
             journal.LastCleanStopUtc = DateTime.UtcNow;
             ProtectionFiles.WriteJournal(journal);
             _logger.LogInformation("WFP backend stopping: permits are released with the dynamic session, blocks stay in force");
+        }
+    }
+
+    /// <summary>
+    /// Applies a change of the protected set: new apps are blocked (and the current permit
+    /// extended to them) first; Blocks of executables gone for the whole grace period are
+    /// deleted last; the journal records the set so a later start can forget it.
+    /// </summary>
+    private async Task ApplyAppChangeAsync(RegistryChange change, AppRegistry registry, ProtectionController? controller, WfpEnforcement? enforcement, CancellationToken ct)
+    {
+        if (controller is null || enforcement is null)
+        {
+            return; // before startup: StartAsync locks the full set anyway
+        }
+
+        foreach (var added in change.Added)
+        {
+            _logger.LogInformation("Claude executable registered: {App}", added);
+        }
+
+        await controller.AppsChangedAsync("Claude apps changed", ct).ConfigureAwait(false);
+        foreach (var gone in change.Unblock)
+        {
+            var n = enforcement.RemoveAppBlock(gone);
+            _logger.LogInformation("Claude executable gone for {Minutes} min, {Count} block filter(s) deleted: {App}", AppRegistry.GoneGrace.TotalMinutes, n, gone);
+        }
+
+        var journal = ProtectionFiles.ReadJournal();
+        journal.ProtectedApps = [.. registry.Current, .. registry.Lingering];
+        ProtectionFiles.WriteJournal(journal);
+    }
+
+    private static IEnumerable<string> DiscoveryNotes(ClaudeAppMonitor? monitor, AppRegistry registry)
+    {
+        if (monitor is null)
+        {
+            yield break;
+        }
+
+        var found = registry.Discovered;
+        yield return found.Count == 0
+            ? "Claude discovery: no Claude executable found."
+            : $"Claude discovery: {found.Count} executable(s) protected ({string.Join(", ", found.GroupBy(a => a.Kind).Select(g => $"{g.Key} {g.Count()}"))}); {monitor.WatchedFolders} folder(s) watched; process-start fallback {(monitor.ProcessStartWatchActive ? "on" : "off")}.";
+        foreach (var note in registry.Notes)
+        {
+            yield return note;
         }
     }
 

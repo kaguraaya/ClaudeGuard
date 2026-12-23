@@ -16,10 +16,14 @@ public sealed class ProtectionOptions
     public string Backend { get; set; } = "Wfp";
 
     /// <summary>
-    /// Full paths of the executables to protect. v0.1 has no automatic Claude discovery
-    /// yet (v0.2): listed apps are blocked unless a verified path permits them.
+    /// Full paths of the executables to protect: listed apps are blocked unless a verified
+    /// path permits them. Claude Desktop and Claude Code can also be found automatically
+    /// (<see cref="Discovery"/>, opt-in).
     /// </summary>
     public List<string> ProtectedApps { get; set; } = [];
+
+    /// <summary>Automatic discovery of native Claude Desktop / Claude Code executables (off by default, D-037).</summary>
+    public ClaudeGuard.Apps.DiscoveryOptions Discovery { get; set; } = new();
 
     public PathVerificationOptions Path { get; set; } = new();
 

@@ -33,6 +33,27 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
     return 0;
 }
 
+if (args.Contains("--discover-claude", StringComparer.OrdinalIgnoreCase))
+{
+    // Read-only: which Claude Desktop / Claude Code executables the service would protect
+    // with Protection:Discovery:Enabled, and which folders it would watch. Changes nothing.
+    var discovery = ClaudeGuard.Apps.ClaudeAppDiscovery.ForSystem(new ClaudeGuard.Apps.DiscoveryOptions
+    {
+        Enabled = true,
+        IncludeIdeExtensions = args.Contains("--include-ide", StringComparer.OrdinalIgnoreCase),
+    });
+    var scan = discovery.Scan();
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        apps = scan.Apps,
+        notes = scan.Notes,
+        verificationPending = scan.VerificationPending,
+        watchedFolders = discovery.WatchSpecs(),
+        note = "Read-only. Used only when Protection:Discovery:Enabled is true (opt-in, v0.2).",
+    }, new JsonSerializerOptions { WriteIndented = true }));
+    return 0;
+}
+
 var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
 var logDirectory = Path.Combine(programData, "ClaudeGuard", "logs");
 Directory.CreateDirectory(logDirectory);
@@ -221,7 +242,10 @@ static int RunStatus()
 {
     // Queries BFE directly; works whether or not the service runs. Read-only.
     var options = BuildOneShotHost(Array.Empty<string>()).Services.GetRequiredService<IOptions<ProtectionOptions>>().Value;
-    var apps = options.ProtectedApps.Select(AppEgressPolicy.NormalizePath).Distinct(StringComparer.Ordinal).ToList();
+    // Configured apps, plus discovered ones the service recorded (only those still on disk).
+    var apps = options.ProtectedApps.Select(AppEgressPolicy.NormalizePath)
+        .Concat(options.Discovery.Enabled ? ProtectionFiles.ReadJournal().ProtectedApps.Where(File.Exists) : [])
+        .Distinct(StringComparer.Ordinal).ToList();
     try
     {
         using var enforcement = WfpEnforcement.Open(WfpPolicyKeys.Production);

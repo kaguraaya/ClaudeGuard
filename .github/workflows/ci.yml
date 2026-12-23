@@ -119,6 +119,15 @@ jobs:
           $out
           $o = ($out -join "`n") | ConvertFrom-Json
           if (@($o.observations).Count -ne 0) { throw 'unexpected observation on a runner without proxy clients' }
+      - name: Claude discovery smoke test (no Claude installed on the runner)
+        shell: pwsh
+        run: |
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --discover-claude
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $out
+          $o = ($out -join "`n") | ConvertFrom-Json
+          if (@($o.apps | Where-Object { $_.Protect }).Count -ne 0) { throw 'unexpected Claude executable on the runner' }
+          if (@($o.watchedFolders).Count -lt 1) { throw 'no folder would be watched' }
       - name: Package VM kit
         shell: pwsh
         run: |

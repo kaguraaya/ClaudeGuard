@@ -104,6 +104,46 @@ public class ProtectionControllerTests
     }
 
     [Fact]
+    public async Task AppsChanged_LocksFirst_ThenExtendsTheCurrentPermit()
+    {
+        var (c, e, v) = Create();
+        v.Next = Port7890;
+        await c.StartAsync(Ct);
+        e.Calls.Clear();
+
+        await c.AppsChangedAsync("test", Ct);
+        Assert.Equal(["lock", "grant:LoopbackProxy { Port = 7890 }"], e.Calls);
+        Assert.Equal(ProtectionState.PathPermitted, c.Status.State);
+    }
+
+    [Fact]
+    public async Task AppsChanged_WithoutPermit_OnlyLocks()
+    {
+        var (c, e, _) = Create();
+        await c.StartAsync(Ct);
+        e.Calls.Clear();
+
+        await c.AppsChangedAsync("test", Ct);
+        Assert.Equal(["lock"], e.Calls);
+        Assert.Equal(ProtectionState.Blocked, c.Status.State);
+    }
+
+    [Fact]
+    public async Task AppsChanged_LockNotIntact_RevokesInsteadOfExtending()
+    {
+        var (c, e, v) = Create();
+        v.Next = Port7890;
+        await c.StartAsync(Ct);
+        e.Calls.Clear();
+        e.Intact = false;
+
+        await c.AppsChangedAsync("test", Ct);
+        Assert.Equal(["lock", "revoke"], e.Calls);
+        Assert.Equal(ProtectionState.Fault, c.Status.State);
+        Assert.Empty(c.PermittedProxyPorts);
+    }
+
+    [Fact]
     public async Task StablePath_IsGranted_AfterSecondVerification()
     {
         var (c, e, v) = Create();

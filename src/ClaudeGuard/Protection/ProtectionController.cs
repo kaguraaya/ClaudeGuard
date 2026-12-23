@@ -212,6 +212,50 @@ public sealed class ProtectionController
         }
     }
 
+    /// <summary>
+    /// The protected set changed (Claude discovery): lock first - new apps get their Blocks -
+    /// then extend the current permit to the new set. If the lock is not intact, every permit
+    /// is revoked instead.
+    /// </summary>
+    public async Task AppsChangedAsync(string reason, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var state = _enforcement.EnsureLocked(_apps());
+            if (_grantedPaths.Count == 0)
+            {
+                Publish(ProtectionState.Blocked, $"protected apps changed ({reason})", Status.Evidence, state);
+                return;
+            }
+
+            if (!state.AllAppsBlocked)
+            {
+                Revoke($"lock not intact after {reason}", Status.Evidence);
+                Publish(ProtectionState.Fault, "lock not intact after the protected apps changed; permits revoked", Status.Evidence, Query());
+                return;
+            }
+
+            try
+            {
+                _enforcement.SetPermits(WfpEnforcement.ProxyGroup, _apps(), _grantedPaths);
+            }
+            catch (Exception ex)
+            {
+                _grantedPaths = [];
+                _grantedFingerprint = string.Empty;
+                Publish(ProtectionState.Fault, $"extending the permit failed, all permits revoked: {ex.Message}", Status.Evidence, Query());
+                return;
+            }
+
+            Publish(ProtectionState.PathPermitted, $"protected apps changed ({reason}); permit extended", Status.Evidence, Query());
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private bool Revoke(string reason, PathEvidence evidence)
     {
         try

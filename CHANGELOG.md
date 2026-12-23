@@ -46,6 +46,16 @@ at 0.1.0; entries below this one are the upstream project's history.
   switch revokes without a system event. Evidence carries what was checked
   (`EvidenceCheck`) instead of a numeric confidence. CI: named-pipe ownership tests and an
   end-to-end test with a stand-in `verge-mihomo.exe` against the real WFP enforcement.
+- v0.2 Claude identity (opt-in `Protection:Discovery:Enabled`): native Claude Desktop
+  (MSIX by package folder, older installer by location) and Claude Code (native
+  installer, its update backups and kept versions, WinGet, Desktop's own copy by
+  Anthropic signature; IDE extensions only with `IncludeIdeExtensions`) for every user
+  profile. Install folders are watched so new executables are blocked before their first
+  start; path Blocks survive in-place updates and are deleted only 10 minutes after the
+  file is gone; an Anthropic-signed `claude.exe` started elsewhere is registered at
+  process start (window stated). npm installs (node.exe) are reported, never protected.
+  `--discover-claude` (read-only). CI: end-to-end tests with a stand-in `claude.exe`
+  against the real BFE, folder notifications and process-start events.
 
 ### Changed (v0.1 service)
 

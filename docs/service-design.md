@@ -96,6 +96,40 @@ upstream. Empty configuration = no path = protected apps stay blocked.
 Not checked (stated in the status notes, never assumed): rule-level DIRECT for Claude's
 domains (rules are not read), Xray's routing, upstream health.
 
+## Protected applications and Claude discovery
+
+The protected set is `Protection:ProtectedApps` plus, with `Protection:Discovery:Enabled`
+(opt-in, v0.2), the Claude executables `ClaudeAppDiscovery` finds (`AppRegistry`,
+`ClaudeAppMonitor`). The controller reads the set on every call, so it can change while
+the service runs.
+
+- **Identity.** Fixed rules per install type (see the README table): MSIX package folder of
+  publisher id `pzs8sxrjxfjjc` under `WindowsApps`; installer locations (older Desktop
+  installer, native Claude Code installer and its `claude.exe.old.*` backups, WinGet);
+  an Authenticode signature by "Anthropic, PBC" (WinVerifyTrust, no revocation fetch, no
+  network) where the location is not documented (Desktop's own Claude Code copy, kept
+  versions) and for the process-start fallback. Signature results are cached per path,
+  size and write time. User profiles come from `ProfileList` (S-1-5-21-…).
+- **Pre-registration.** `FileSystemWatcher` (ReadDirectoryChangesW; names only, not writes)
+  on the install folders, or on the nearest existing parent of a folder that does not
+  exist yet, never above a profile folder or Program Files. A change triggers a rescan
+  (300 ms debounce); a folder that became watchable triggers one more scan.
+- **Change order.** New paths: `EnsureLocked` (Blocks) first, then the current permit is
+  extended to them (`AppsChangedAsync`); if the lock is not intact every permit is
+  revoked instead. Gone paths leave the set at once (no "missing executable" fault) but
+  keep their Block; after 10 minutes gone the Block is deleted. A registered file that
+  still exists is never dropped by a failing check. The journal records the set, so a
+  restart neither unblocks a discovered app nor forgets a lingering Block.
+- **Process-start fallback.** WMI `Win32_ProcessStartTrace` filtered to `claude.exe`
+  (event-driven). An Anthropic-signed image outside the known locations is registered.
+  WFP decides at connect time, so connections opened before registration are not cut;
+  measured in CI as "startToBlockMs".
+- **Backstop.** The watchdog rescans (and lists running `claude.exe`) every
+  `WatchdogSeconds`.
+- **Not used.** `FWPM_CONDITION_ALE_PACKAGE_ID`: Claude Desktop is a full-trust package, not
+  an AppContainer; that WFP sees its package SID is unverified. Shared runtimes
+  (`node.exe` of an npm install) are never added.
+
 ## Uninstall
 
 Stop the service first (it would repair its blocks), then `ClaudeGuard.exe --panic-reset`

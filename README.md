@@ -13,9 +13,10 @@ are kept.
 > [!WARNING]
 > **Status: v0.1.0-dev, not ready for real protection.** The service now runs the new
 > per-application WFP backend by default (see [Current behaviour](#current-behaviour-v010-dev)).
-> What is still missing: automatic discovery of Claude's executables (you list them),
-> and proxy adapters that prove a path really goes through a working, non-direct upstream
-> (v0.2). Until then a "verified path" only means the configured TUN interface is up or
+> v0.2 parts are in, all opt-in and not yet tried against the real clients: automatic
+> discovery of Claude Desktop / Claude Code (`Protection:Discovery:Enabled`; otherwise you
+> list the executables) and proxy adapters (`Protection:Path:Source = "Adapters"`).
+> With the defaults, a "verified path" only means the configured TUN interface is up or
 > the configured loopback port is owned by the configured proxy core.
 > The inherited upstream kill switch (rewrites DNS, disables IPv6, flips firewall
 > defaults, kills Claude) is still in the code but runs only if you set
@@ -53,6 +54,7 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
 "Protection": {
   "Backend": "Wfp",                        // "Legacy" = inherited kill switch (not recommended)
   "ProtectedApps": [ "C:\\Path\\To\\claude.exe" ],  // full paths; empty = nothing enforced
+  "Discovery": { "Enabled": false, "IncludeIdeExtensions": false },  // v0.2: find Claude automatically (opt-in, below)
   "Path": {
     "Source": "Configured",                // "Adapters" = v0.2 evidence from Clash Verge Rev / v2rayN (opt-in, below)
     "EvidenceTtlSeconds": 5,               // Adapters: evidence is re-taken this often
@@ -72,8 +74,41 @@ the blocks; never closes Claude), `--panic-reset`.
 
 Read-only, no elevation needed: `--diagnose [--out report.json]` (Host-Safe report: changes
 nothing, sends nothing, starts nothing; IP addresses appear only as their class; CI
-verifies this on every run) and `--observe-proxy` (what the proxy clients run, including
-what their local controllers report).
+verifies this on every run), `--observe-proxy` (what the proxy clients run, including
+what their local controllers report) and `--discover-claude` (which Claude executables
+discovery would protect and which folders it would watch).
+
+**Claude discovery (v0.2, opt-in: `"Discovery": { "Enabled": true }`).** The service
+finds and protects native Claude Desktop and Claude Code itself, for every user profile,
+by fixed rules rather than a disk scan:
+
+| What | Where | Identified by |
+|---|---|---|
+| Claude Desktop (MSIX, current installer) | `C:\Program Files\WindowsApps\Claude_<ver>_<arch>__pzs8sxrjxfjjc\app\claude.exe` | package folder of Anthropic's publisher id (writable only by Windows) |
+| Claude Desktop (older installer) | `%LOCALAPPDATA%\AnthropicClaude\app-<ver>\claude.exe`, its launcher and `Update.exe` | installer location |
+| Desktop's own copy of Claude Code (Code tab) | under Desktop's data folder (`%APPDATA%\Claude`, or the MSIX-redirected one) | valid Authenticode signature "Anthropic, PBC" |
+| Claude Code (native installer) | `%USERPROFILE%\.local\bin\claude.exe`, its `claude.exe.old.*` backups, `…\.local\share\claude\versions` (signed) | installer location / signature |
+| Claude Code (WinGet `Anthropic.ClaudeCode`) | WinGet `Packages` folders (per user and machine) | package folder name |
+| Claude Code in an IDE extension | `.vscode` / `.cursor` / `.windsurf` extensions | reported only; protected with `IncludeIdeExtensions` |
+| Claude Code installed with npm | runs under `node.exe` | **not protected**: blocking `node.exe` would block every Node program; use the native installer |
+
+- **Blocked before the first start.** The install folders are watched (no polling); a new
+  or renamed Claude executable is blocked within a fraction of a second of being written,
+  normally before anyone starts it. A folder that does not exist yet is watched for from
+  its nearest existing parent (never above the profile folder).
+- **Updates never open a gap.** WFP blocks by path, and a path's Block stays while the
+  file is momentarily absent (Claude Code renames the running `claude.exe` aside and moves
+  the new one in). A file that disappears leaves the protected set at once, but its Block
+  is deleted only after it has been gone for 10 minutes. A registered file is never
+  unblocked because a later check failed (e.g. a signature read during a rewrite).
+- **Fallback at process start.** An Anthropic-signed `claude.exe` started from anywhere
+  else is registered when Windows reports the start (WMI process-start trace, filtered to
+  `claude.exe`). Connections it opened before that moment are not affected: the window is
+  real, small, and stated here rather than hidden.
+- **Permits follow.** A newly registered executable is blocked first, then given the
+  current permit (if any). Not used: the MSIX package SID (`ALE_PACKAGE_ID`), because
+  Claude Desktop is a full-trust desktop package and not in an AppContainer; whether WFP
+  sees its package SID has not been verified, so the per-version folder path is used.
 
 **Adapter evidence (v0.2, opt-in: `"Source": "Adapters"`).** Instead of lab lists,
 ClaudeGuard observes Clash Verge Rev / Mihomo and v2rayN and asks their cores' local
@@ -95,7 +130,7 @@ revokes the permit at the next check (CI proves this with a stand-in core).
 | Version | Scope |
 |---|---|
 | v0.1.0-dev | .NET 10, rename, CI; Windows Filtering Platform (WFP) enforcement that stays in force while healthy and fails closed; real (queried, not assumed) protection state; crash-safe journal; test probe and Windows integration tests |
-| v0.2.0-dev | Clash Verge Rev / Mihomo and v2rayN adapters (sing-box TUN, Xray + sing-box TUN, Xray TUN, plain proxy); native network events; Claude Desktop / CLI identity |
+| v0.2.0-dev | Clash Verge Rev / Mihomo and v2rayN adapters (sing-box TUN, Xray + sing-box TUN, Xray TUN, plain proxy); native network events; Claude Desktop / CLI identity (discovery, pre-registration, update without gaps, process-start fallback) |
 | v0.3.0-beta | Full IPv4/IPv6/DNS/route/forwarding diagnostics, authenticated local IPC, lightweight tray, recovery and uninstall |
 | v0.4.0-rc | Long-run, fault-injection and performance testing, installer, signing/integrity |
 | v1.0.0 | Stable release with a verified compatibility matrix |

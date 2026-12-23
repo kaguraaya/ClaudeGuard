@@ -75,4 +75,18 @@ public class OptionsDefaultsTests
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
         Assert.Equal("Configured", doc.RootElement.GetProperty("Protection").GetProperty("Path").GetProperty("Source").GetString());
     }
+
+    [Fact]
+    public void ClaudeDiscovery_IsOptIn_IdeExtensionsExcluded()
+    {
+        var d = new ClaudeGuard.Protection.ProtectionOptions().Discovery;
+        Assert.False(d.Enabled);
+        Assert.False(d.IncludeIdeExtensions);
+
+        var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+        var discovery = doc.RootElement.GetProperty("Protection").GetProperty("Discovery");
+        Assert.False(discovery.GetProperty("Enabled").GetBoolean());
+        Assert.False(discovery.GetProperty("IncludeIdeExtensions").GetBoolean());
+    }
 }

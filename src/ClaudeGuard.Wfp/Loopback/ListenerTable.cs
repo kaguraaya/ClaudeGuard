@@ -166,6 +166,9 @@ public static unsafe partial class ListenerTable
     /// <summary>The port is in network byte order in the low 16 bits of the DWORD.</summary>
     private static ushort PortFromDword(ReadOnlySpan<byte> dword) => BinaryPrimitives.ReadUInt16BigEndian(dword[..2]);
 
+    /// <summary>A process's image path (Win32 form) and start time; nulls if it is gone or cannot be opened.</summary>
+    public static (string? Path, DateTime? Start) ProcessImage(int pid) => QueryProcess(pid);
+
     private static (string? Path, DateTime? Start) QueryProcess(int pid)
     {
         if (pid is 0 or 4)
