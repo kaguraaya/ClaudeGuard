@@ -130,7 +130,9 @@ function Dns-Scenario {
         pktmon filter remove | Out-Null
         pktmon filter add cg-dns -p 53 | Out-Null
         pktmon filter add cg-dot -p 853 | Out-Null
-        pktmon start --capture --counters-only --comp nics | Out-Null
+        $pkt = pktmon start --capture --counters-only --comp nics 2>&1 | Out-String
+        $r.pktmonStartExit = $LASTEXITCODE
+        if ($LASTEXITCODE -ne 0) { Note ("pktmon start failed ($LASTEXITCODE): " + (Scrub $pkt).Trim()) }
         $start = Get-Date
         Start-Sleep -Seconds 1
 
@@ -176,7 +178,8 @@ function Dns-Scenario {
         foreach ($d in $xml.Event.EventData.Data) { $data[$d.Name] = Scrub ([string]$d.'#text') }
         $qn = $data["QueryName"]
         if (-not $qn -or $qn -notmatch $NameWhitelist) { continue }
-        if (-not $schema.ContainsKey($e.Id)) { $schema[$e.Id] = @($data.Keys) }
+        $sid = [string]$e.Id
+        if (-not $schema.ContainsKey($sid)) { $schema[$sid] = @($data.Keys) }
         $callerPid = [int]$xml.Event.System.Execution.ProcessID
         $caller = if ($procs.ContainsKey($callerPid)) { $procs[$callerPid] } else { "pid-exited" }
         $r.dnsClientEvents += [ordered]@{ id = $e.Id; t = $e.TimeCreated.ToString("HH:mm:ss.fff"); caller = $caller; data = $data }
