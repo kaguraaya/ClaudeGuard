@@ -43,32 +43,32 @@ function Service-Info {
 function Check-Installed([string]$route) {
     $info = Service-Info
     $script:results["$route.service"] = $info
-    Check "$route: service registered" ($null -ne $info)
+    Check "${route}: service registered" ($null -ne $info)
     if (-not $info) { return }
-    Check "$route: service running" ($info.state -eq "Running") $info
-    Check "$route: automatic start as LocalSystem" ($info.startMode -eq "Auto" -and $info.account -eq "LocalSystem") $info
-    Check "$route: recovery restarts the service" $info.recoveryRestart $info
-    Check "$route: program files present" (Test-Path (Join-Path $AppDir "ClaudeGuard.exe"))
+    Check "${route}: service running" ($info.state -eq "Running") $info
+    Check "${route}: automatic start as LocalSystem" ($info.startMode -eq "Auto" -and $info.account -eq "LocalSystem") $info
+    Check "${route}: recovery restarts the service" $info.recoveryRestart $info
+    Check "${route}: program files present" (Test-Path (Join-Path $AppDir "ClaudeGuard.exe"))
     $ready = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Blocked" -and $s.enforcement.allAppsBlocked } 30
     $script:results["$route.status"] = Read-Status
-    Check "$route: default config reports Blocked with nothing to enforce" ($ready -ge 0) (Read-Status)
+    Check "${route}: default config reports Blocked with nothing to enforce" ($ready -ge 0) (Read-Status)
     & (Join-Path $AppDir "ClaudeGuard.exe") --status | Out-Null
-    Check "$route: --status exit 0" ($LASTEXITCODE -eq 0) $LASTEXITCODE
+    Check "${route}: --status exit 0" ($LASTEXITCODE -eq 0) $LASTEXITCODE
     $w = ClaudeGuard-WfpObjects $Work
     $script:results["$route.wfp"] = $w
-    Check "$route: no filters with no protected apps" ($w.filterKeys.Count -eq 0) $w
+    Check "${route}: no filters with no protected apps" ($w.filterKeys.Count -eq 0) $w
 }
 
 function Check-Removed([string]$route, $before) {
-    Check "$route: service removed" ($null -eq (Service-Info))
-    Check "$route: program files removed" (-not (Test-Path (Join-Path $AppDir "ClaudeGuard.exe")))
-    Check "$route: Startup shortcut removed" (-not (Test-Path $Shortcut))
-    Check "$route: no ClaudeGuard.exe process left" ($null -eq (Get-Process ClaudeGuard -ErrorAction SilentlyContinue))
+    Check "${route}: service removed" ($null -eq (Service-Info))
+    Check "${route}: program files removed" (-not (Test-Path (Join-Path $AppDir "ClaudeGuard.exe")))
+    Check "${route}: Startup shortcut removed" (-not (Test-Path $Shortcut))
+    Check "${route}: no ClaudeGuard.exe process left" ($null -eq (Get-Process ClaudeGuard -ErrorAction SilentlyContinue))
     $w = ClaudeGuard-WfpObjects $Work
     $script:results["$route.wfpAfterUninstall"] = $w
-    Check "$route: no WFP object of ClaudeGuard left (netsh)" ($w.filterXmlHits.Count -eq 0 -and $w.stateProviderHits -eq 0 -and $w.stateSublayerHits -eq 0) $w
+    Check "${route}: no WFP object of ClaudeGuard left (netsh)" ($w.filterXmlHits.Count -eq 0 -and $w.stateProviderHits -eq 0 -and $w.stateSublayerHits -eq 0) $w
     $after = Global-Settings
-    Check "$route: global settings unchanged" (Same-Settings $after $before) @{ before = $before; after = $after }
+    Check "${route}: global settings unchanged" (Same-Settings $after $before) @{ before = $before; after = $after }
 }
 
 try {

@@ -38,7 +38,14 @@ function Same-Settings($a, $b) { ($a | ConvertTo-Json -Depth 5) -eq ($b | Conver
 
 # Every node in a netsh WFP dump whose text mentions $guid, with the enclosing object.
 function Find-GuidInWfpXml([string]$xmlPath, [string]$guid) {
-    [xml]$x = Get-Content $xmlPath -Raw
+    # netsh dumps may hold several top-level elements and characters that are invalid in
+    # XML (in other products' display names): drop declarations and invalid characters,
+    # and wrap everything in one root.
+    $text = [System.IO.File]::ReadAllText($xmlPath)
+    $text = [regex]::Replace($text, '<\?xml[^>]*\?>', '')
+    $text = [regex]::Replace($text, '[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD]', '')
+    $x = [System.Xml.XmlDocument]::new()
+    $x.LoadXml("<netshdump>$text</netshdump>")
     $hits = @()
     foreach ($leaf in $x.SelectNodes("//*[not(*)]")) {
         if ($leaf.InnerText -notmatch [regex]::Escape($guid)) { continue }
@@ -63,6 +70,7 @@ function Find-GuidInWfpXml([string]$xmlPath, [string]$guid) {
 function ClaudeGuard-WfpObjects([string]$workDir) {
     $filtersXml = Join-Path $workDir "wfp-filters.xml"
     $stateXml = Join-Path $workDir "wfp-state.xml"
+    Remove-Item $filtersXml, $stateXml -ErrorAction SilentlyContinue
     netsh wfp show filters file="$filtersXml" | Out-Null
     netsh wfp show state file="$stateXml" | Out-Null
     $filterHits = Find-GuidInWfpXml $filtersXml $script:ProviderKey
