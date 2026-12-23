@@ -94,7 +94,7 @@ function Interfaces {
     Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | ForEach-Object {
         $dns = @(Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses } | ForEach-Object { Ip-Class $_ })
         [ordered]@{
-            index = $_.ifIndex; alias = $_.Name; status = "$($_.Status)"
+            index = $_.ifIndex; alias = $_.Name; status = "$($_.Status)"; guid = "$($_.InterfaceGuid)".Trim('{}').ToLowerInvariant()
             looksLikeTun = (($_.Name + " " + $_.InterfaceDescription) -match $tunPattern)
             dnsServerClasses = $dns
         }
@@ -119,7 +119,8 @@ function Dns-Scenario {
     $r.interfaces = @(Interfaces)
     $r.proxyProcesses = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $ProxyProcessNames -contains $_.ProcessName } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
     $r.nrptRules = @(Get-DnsClientNrptRule -ErrorAction SilentlyContinue).Count
-    $r.dohServers = @(Get-DnsClientDohServerAddress -ErrorAction SilentlyContinue).Count
+    # Known DoH server templates (Windows ships several); a count, not whether DoH is in use.
+    $r.dohServerTemplates = @(Get-DnsClientDohServerAddress -ErrorAction SilentlyContinue).Count
 
     $logWasEnabled = (Get-WinEvent -ListLog $DnsLog).IsEnabled
     $auditWas = Get-AuditSetting
@@ -175,12 +176,16 @@ function Dns-Scenario {
     foreach ($e in $events) {
         $xml = [xml]$e.ToXml()
         $data = [ordered]@{}
-        foreach ($d in $xml.Event.EventData.Data) { $data[$d.Name] = Scrub ([string]$d.'#text') }
+        foreach ($d in $xml.Event.EventData.Data) {
+            if ($d.Name -match 'Blob') { continue }   # raw DNS packets: not kept
+            $data[$d.Name] = Scrub ([string]$d.'#text')
+        }
         $qn = $data["QueryName"]
         if (-not $qn -or $qn -notmatch $NameWhitelist) { continue }
         $sid = [string]$e.Id
         if (-not $schema.ContainsKey($sid)) { $schema[$sid] = @($data.Keys) }
-        $callerPid = [int]$xml.Event.System.Execution.ProcessID
+        # The event is written by the DNS Client service; ClientPID is the process that asked.
+        $callerPid = if ($data["ClientPID"]) { [int]$data["ClientPID"] } else { [int]$xml.Event.System.Execution.ProcessID }
         $caller = if ($procs.ContainsKey($callerPid)) { $procs[$callerPid] } else { "pid-exited" }
         $r.dnsClientEvents += [ordered]@{ id = $e.Id; t = $e.TimeCreated.ToString("HH:mm:ss.fff"); caller = $caller; data = $data }
     }
@@ -201,13 +206,25 @@ function Dns-Scenario {
     }
     $r.dnsSenders = @($senders.Keys | Sort-Object | ForEach-Object { $p = $_ -split '\|'; [ordered]@{ application = $p[0]; verdict = $p[1]; port = $p[2]; destination = $p[3]; protocol = $p[4]; count = $senders[$_] } })
 
-    # Verdict: DNS for a whitelisted name sent by the DNS Client service to a server
-    # outside a TUN / fake-ip path.
-    $tunIndexes = @($r.interfaces | Where-Object { $_.looksLikeTun } | ForEach-Object { [string]$_.index })
+    # Verdict input: where the DNS Client service sent queries for whitelisted names
+    # (event 3009: AdapterName = interface GUID, DNSServerAddress already reduced to a class).
+    $byGuid = @{}
+    foreach ($i in $r.interfaces) { $byGuid[$i.guid] = $i }
+    $sends = @{}
+    foreach ($e in @($r.dnsClientEvents | Where-Object { $_.id -eq 3009 })) {
+        $g = ([string]$e.data["AdapterName"]).Trim('{}').ToLowerInvariant()
+        $i = $byGuid[$g]
+        $alias = if ($i) { $i.alias } else { "unknown-adapter" }
+        $tun = if ($i) { [bool]$i.looksLikeTun } else { $false }
+        $key = "{0}|{1}|{2}" -f $alias, $tun, $e.data["DNSServerAddress"]
+        if ($sends.ContainsKey($key)) { $sends[$key]++ } else { $sends[$key] = 1 }
+    }
+    $sentVia = @($sends.Keys | Sort-Object | ForEach-Object { $p = $_ -split '\|'; [ordered]@{ adapter = $p[0]; looksLikeTun = ($p[1] -eq "True"); server = $p[2]; queries = $sends[$_] } })
     $r.summary = [ordered]@{
-        dnsClientServiceSendsViaNonTun = @($r.dnsClientEvents | Where-Object { $_.data["InterfaceIndex"] -and ($tunIndexes -notcontains $_.data["InterfaceIndex"]) -and $_.data["InterfaceIndex"] -ne "0" }).Count
+        systemResolverSentVia = $sentVia
+        sentOutsideTun = @($sentVia | Where-Object { -not $_.looksLikeTun -and $_.server -notmatch 'loopback|fakeip' } | ForEach-Object { $_.queries } | Measure-Object -Sum).Sum
         sendersOnPort53 = @($r.dnsSenders | ForEach-Object { "$($_.application) $($_.verdict) -> $($_.destination)" })
-        hint = "A leak is DNS for a whitelisted name leaving through a non-TUN adapter: see pktmonCounters (per adapter) and dnsClientEvents (InterfaceIndex / server class)."
+        hint = "A leak is DNS for a whitelisted name leaving through a non-TUN adapter (sentOutsideTun > 0, cross-check pktmonCounters). Apps other than svchost.exe in sendersOnPort53 resolve by themselves."
     }
     return $r
 }
@@ -275,10 +292,10 @@ function Listener-Scenario {
         $tree = Claude-ProcessTree
         if ($tree.Count -gt 0) {
             $rows = @()
-            $rows += @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $tree.ContainsKey([int]$_.OwningProcess) } | ForEach-Object { @("tcp", $_.LocalAddress, $_.LocalPort, [int]$_.OwningProcess) })
-            $rows += @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $tree.ContainsKey([int]$_.OwningProcess) } | ForEach-Object { @("udp", $_.LocalAddress, $_.LocalPort, [int]$_.OwningProcess) })
+            $rows += @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $tree.ContainsKey([int]$_.OwningProcess) } | ForEach-Object { [pscustomobject]@{ P = "tcp"; A = $_.LocalAddress; Port = $_.LocalPort; Pid = [int]$_.OwningProcess } })
+            $rows += @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $tree.ContainsKey([int]$_.OwningProcess) } | ForEach-Object { [pscustomobject]@{ P = "udp"; A = $_.LocalAddress; Port = $_.LocalPort; Pid = [int]$_.OwningProcess } })
             foreach ($row in $rows) {
-                $key = "{0}|{1}|{2}|{3}" -f $row[0], (Ip-Class $row[1]), $row[2], $tree[$row[3]]
+                $key = "{0}|{1}|{2}|{3}" -f $row.P, (Ip-Class $row.A), $row.Port, $tree[$row.Pid]
                 if (-not $seen.ContainsKey($key)) { $seen[$key] = [ordered]@{ first = (Get-Date).ToString("HH:mm:ss"); samples = 0 } }
                 $seen[$key].samples++
                 $seen[$key].last = (Get-Date).ToString("HH:mm:ss")
