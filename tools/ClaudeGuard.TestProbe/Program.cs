@@ -18,6 +18,10 @@
 //                                  delete the block filter, add a permit under our
 //                                  provider and delete the provider. One JSON line per
 //                                  step with the raw error code (0 = it worked).
+//   resolve <hostname> [timeoutMs]  resolve through the system resolver (getaddrinfo, i.e.
+//                                  the DNS Client service), like most native apps; prints
+//                                  ok, the number of addresses and the time, not the
+//                                  addresses themselves
 //
 // Output is one JSON object per line: {"op":..,"ok":..,"socketError":..,"ms":..}.
 // socketError is the WinSock error name (e.g. AccessDenied when WFP blocks a connect).
@@ -26,6 +30,25 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using ClaudeGuard.Wfp;
+
+if (args.Length is 2 or 3 && args[0] == "resolve")
+{
+    var sw = Stopwatch.StartNew();
+    var timeout = args.Length == 3 && int.TryParse(args[2], out var rt) ? rt : 5000;
+    try
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        var addresses = await Dns.GetHostAddressesAsync(args[1], cts.Token);
+        Console.WriteLine($"{{\"op\":\"resolve\",\"ok\":true,\"addresses\":{addresses.Length},\"ms\":{sw.ElapsedMilliseconds}}}");
+        return 0;
+    }
+    catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+    {
+        var error = ex is SocketException se ? se.SocketErrorCode.ToString() : "Timeout";
+        Console.WriteLine($"{{\"op\":\"resolve\",\"ok\":false,\"socketError\":\"{error}\",\"ms\":{sw.ElapsedMilliseconds}}}");
+        return 1;
+    }
+}
 
 if (args.Length == 5 && args[0] == "hold-permit")
 {

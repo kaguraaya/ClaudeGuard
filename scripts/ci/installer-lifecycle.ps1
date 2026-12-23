@@ -74,6 +74,8 @@ function Check-Removed([string]$route, $before) {
 try {
     Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $Work, $Logs -Force | Out-Null
+    # Absolute: the uninstaller re-runs itself from %TEMP%, where a relative /LOG path fails.
+    $Logs = (Resolve-Path $Logs).Path
 
     # --- Build the installer -----------------------------------------------------------
     & (Join-Path $Root "installer\build-installer.ps1")

@@ -77,6 +77,36 @@ jobs:
         if: always()
         shell: pwsh
         run: if (Test-Path TestResults/service-lifecycle.json) { Get-Content TestResults/service-lifecycle.json }
+      - name: VM kit smoke test (Windows PowerShell 5.1, runner stands in for the VM)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish tools/ClaudeGuard.TestProbe -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o tools/vm-kit/bin -v q
+          if ($LASTEXITCODE -ne 0) { throw 'probe publish failed' }
+          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario dns -Label ci-runner -NoPackage -OutDir TestResults/vmkit
+          $p = Start-Process tools/vm-kit/bin/ClaudeGuard.TestProbe.exe -ArgumentList 'listen','0.0.0.0','0' -PassThru -WindowStyle Hidden
+          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 1 -ClaudeProcessNames 'ClaudeGuard.TestProbe' -Label ci-standin -NoPackage -OutDir TestResults/vmkit
+          Stop-Process -Id $p.Id
+          $runs = Get-ChildItem TestResults/vmkit -Directory | Sort-Object Name
+          $dns = Get-Content (Join-Path $runs[0].FullName 'result.json') -Raw | ConvertFrom-Json
+          $lis = Get-Content (Join-Path $runs[-1].FullName 'result.json') -Raw | ConvertFrom-Json
+          $dns | ConvertTo-Json -Depth 8
+          $lis | ConvertTo-Json -Depth 8
+          if ($dns.error -or $lis.error) { throw "kit error: $($dns.error) $($lis.error)" }
+          if (@($dns.dns.resolves | Where-Object { $_.ok }).Count -eq 0) { throw 'no name resolved' }
+          if ($dns.dns.dnsClientEvents.Count -eq 0) { throw 'no DNS Client events captured' }
+          if ($lis.listeners.nonLoopback -lt 1) { throw 'stand-in listener on 0.0.0.0 not found' }
+          if ((Get-WinEvent -ListLog 'Microsoft-Windows-DNS-Client/Operational').IsEnabled) { Write-Output 'note: DNS Client log was enabled before the kit ran' }
+      - name: Package VM kit
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          Compress-Archive -Path tools/vm-kit/Invoke-VmKit.ps1, tools/vm-kit/README.md, tools/vm-kit/bin -DestinationPath out/claudeguard-vm-kit.zip -Force
+      - name: Upload VM kit
+        uses: actions/upload-artifact@v7
+        with:
+          name: claudeguard-vm-kit
+          path: out/claudeguard-vm-kit.zip
       - name: Vulnerable package scan
         shell: pwsh
         run: |

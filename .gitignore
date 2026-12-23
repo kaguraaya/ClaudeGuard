@@ -82,3 +82,5 @@ appsettings.Development.json
 secrets.json
 .env
 .env.*
+tools/vm-kit/bin/
+tools/vm-kit/results/
