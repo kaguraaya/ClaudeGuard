@@ -8,6 +8,7 @@
 > [CHANGELOG.md](CHANGELOG.md) (Unreleased, "Known issues").
 
 > New design documents (replacing this one step by step):
+> - [docs/service-design.md](docs/service-design.md) — v0.1 WFP backend: objects, state machine, events, files
 > - [docs/loopback-policy.md](docs/loopback-policy.md) — local connections (loopback) policy, modes and known limitations
 
 ClaudeGuard is a .NET 10 Worker Service (`Microsoft.NET.Sdk.Worker`) running as a

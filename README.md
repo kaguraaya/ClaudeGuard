@@ -11,12 +11,62 @@ It is a fork of [ClaudeVpnGuardian](https://github.com/adibtavakolizade71/Claude
 are kept.
 
 > [!WARNING]
-> **Status: v0.1.0-dev, under reconstruction.** The protection logic in this build is
-> still the inherited upstream design: a machine-wide kill switch that rewrites DNS,
-> disables IPv6, flips the firewall's default outbound action and kills Claude when the
-> configured VPN adapter looks unhealthy. An audit found that design can report
-> "protected" while it is not, and that it modifies system-wide settings. It is being
-> replaced (see the roadmap below). **Do not rely on this build for protection.**
+> **Status: v0.1.0-dev, not ready for real protection.** The service now runs the new
+> per-application WFP backend by default (see [Current behaviour](#current-behaviour-v010-dev)).
+> What is still missing: automatic discovery of Claude's executables (you list them),
+> and proxy adapters that prove a path really goes through a working, non-direct upstream
+> (v0.2). Until then a "verified path" only means the configured TUN interface is up or
+> the configured loopback port is owned by the configured proxy core.
+> The inherited upstream kill switch (rewrites DNS, disables IPv6, flips firewall
+> defaults, kills Claude) is still in the code but runs only if you set
+> `Protection:Backend` to `Legacy`; it will be removed.
+
+## Current behaviour (v0.1.0-dev)
+
+- **Lock first.** At start the service adds persistent WFP block filters for every
+  executable in `Protection:ProtectedApps` (IPv4 and IPv6), under ClaudeGuard's own
+  provider and sublayer. They stay in force when the service stops, crashes or the
+  machine reboots.
+- **Permit only a verified path.** A permit (TUN interface, or the proxy's loopback
+  port) is granted in a dynamic WFP session after the evidence stayed the same for
+  `StabilityWindowMs`, and only if the blocks are intact. It is revoked at once when the
+  evidence changes (network change, proxy core exits) and vanishes with the service
+  process. A stale verification can never re-grant (each re-check has a generation).
+- **Truthful status.** `ClaudeGuard.exe --status` and `%ProgramData%\ClaudeGuard\protection-status.json`
+  report what is queried from WFP, never what was intended. Removed or foreign filters
+  under our provider are detected and repaired within milliseconds.
+- **Leaves the machine alone.** No DNS, IPv6, firewall default or other software's rule
+  is changed; no process is killed. `--uninstall-wfp` (and uninstall) removes only
+  objects under ClaudeGuard's own provider; the inherited backend's changes are restored
+  only from its own backup files, if they exist.
+
+Measured on the GitHub `windows-2025` runner with the real service (CI script
+`scripts/ci/service-lifecycle.ps1`): blocks in place within ~10 ms of start (before the
+service reports Running); permit revoked ~70 ms after the proxy core exits; permits gone
+~80 ms after the service is killed, blocks still in force; nothing of ClaudeGuard left in
+WFP after uninstall; DNS, IPv6 bindings and firewall profiles identical before, during
+and after. Idle overhead is recorded in each CI run (`service-lifecycle.json`).
+
+Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service start):
+
+```jsonc
+"Protection": {
+  "Backend": "Wfp",                        // "Legacy" = inherited kill switch (not recommended)
+  "ProtectedApps": [ "C:\\Path\\To\\claude.exe" ],  // full paths; empty = nothing enforced
+  "Path": {
+    "TunInterfaceAliases": [ "Mihomo" ],   // a TUN adapter that counts as the verified path while up
+    "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
+    "ProxyCoreExecutables": [ "C:\\...\\verge-mihomo.exe" ]  // ...owned only by this core
+  },
+  "StabilityWindowMs": 1500,
+  "WatchdogSeconds": 60,
+  "Loopback": { "Mode": "Strict", "AllowedPorts": [], "AllowedPrograms": [] }
+}
+```
+
+Command line (elevated): `--status` (queried WFP state, exit 0 only if every protected
+app is blocked), `--uninstall-wfp`, `--disable-protection` (stops the service and removes
+the blocks; never closes Claude), `--panic-reset`.
 
 ## Roadmap
 
@@ -244,7 +294,8 @@ an installer .exe isn't an option):
 # The Tray app starts automatically (now, and at every future logon).
 Restart-Service ClaudeGuard   # after configuring via the Tray app
 
-# to remove (also restores DNS/IPv6/firewall to normal):
+# to remove (removes ClaudeGuard's WFP objects; restores the inherited backend's
+# DNS/IPv6/firewall changes only from its backup files, if any):
 .\uninstall.ps1
 ```
 

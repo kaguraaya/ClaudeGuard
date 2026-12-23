@@ -16,7 +16,22 @@ at 0.1.0; entries below this one are the upstream project's history.
   dynamic session, queried state, self-repair), event-driven filter integrity watcher,
   and the local connections (loopback) policy with Balanced and Strict modes
   ([docs/loopback-policy.md](docs/loopback-policy.md), including its known limitations).
-  Not yet wired into the service.
+  Strict is the default; Balanced is an explicit compatibility mode.
+- Service: the WFP backend is the default (`Protection:Backend = Wfp`): lock first,
+  permit only a verified path after a stability window, revoke on evidence change,
+  generations against stale results, `Fault` whenever the queried lock is incomplete
+  ([docs/service-design.md](docs/service-design.md)). CLI `--status` and `--uninstall-wfp`.
+- CI: real service lifecycle on Windows (start, proxy-core exit, crash and SCM restart,
+  stop, uninstall), idle overhead, interface permit on the runner's NIC, leftover checks.
+
+### Changed (v0.1 service)
+
+- The inherited kill switch (DNS / IPv6 / firewall defaults / killing Claude) runs only
+  with `Protection:Backend = Legacy`.
+- `--panic-reset` / `--disable-protection` / uninstall remove only ClaudeGuard's WFP
+  objects and restore legacy changes only from backup files; they no longer reset DNS
+  to DHCP or re-enable IPv6 on every adapter, and never close Claude. The installer
+  stops the service before removing its objects.
 
 ### Changed
 

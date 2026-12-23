@@ -88,8 +88,19 @@ function Global-Settings {
 
 function Service-Pid { (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").ProcessId }
 
+# Per-thread cumulative context-switch counters (thread id -> count).
 function Context-Switches([int]$procId) {
-    (Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess=$procId" | Measure-Object ContextSwitchesPersec -Sum).Sum
+    $map = @{}
+    Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess=$procId" | ForEach-Object { $map[[int]$_.IDThread] = [long]$_.ContextSwitchesPersec }
+    return $map
+}
+
+# Switches in the window: delta for threads alive at both samples, full count for new
+# threads. Threads that exited during the window are missed (slight undercount).
+function Switch-Delta($a, $b) {
+    $sum = 0L
+    foreach ($id in $b.Keys) { $sum += $(if ($a.ContainsKey($id)) { $b[$id] - $a[$id] } else { $b[$id] }) }
+    return $sum
 }
 
 function ClaudeGuard-Filters {
@@ -154,7 +165,7 @@ try {
     $running = Global-Settings
     Check "global settings unchanged while running" (($running | ConvertTo-Json -Depth 5) -eq ($before | ConvertTo-Json -Depth 5)) @{ before = $before; running = $running }
 
-    # --- Idle overhead (production settings: watchdog 60 s, loopback refresh 5 s) --------
+    # --- Idle overhead (production defaults: watchdog 60 s, loopback Strict) ----------
     Start-Sleep -Seconds 20   # let start-up work (JIT, first refreshes) settle
     $svcPid = Service-Pid
     $p = Get-Process -Id $svcPid
@@ -167,14 +178,14 @@ try {
         seconds = [math]::Round($elapsed, 1)
         warmupSeconds = 20
         watchdogSeconds = 60
-        loopbackRefreshSeconds = 5
+        loopback = "Strict, nothing allowed (no periodic work)"
         cpuPercentOfOneCore = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100, 4)
         cpuMs = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalMilliseconds, 1)
         privateMemoryMB = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
         workingSetMB = [math]::Round($p.WorkingSet64 / 1MB, 1)
         handles = $p.HandleCount
         threads = $p.Threads.Count
-        contextSwitchesPerSecond = [math]::Round(($cs1 - $cs0) / $elapsed, 2)
+        contextSwitchesPerSecond = [math]::Round((Switch-Delta $cs0 $cs1) / $elapsed, 2)
         tcpConnections = (Get-NetTCPConnection -OwningProcess $svcPid -ErrorAction SilentlyContinue | Measure-Object).Count
         udpEndpoints = (Get-NetUDPEndpoint -OwningProcess $svcPid -ErrorAction SilentlyContinue | Measure-Object).Count
     }
