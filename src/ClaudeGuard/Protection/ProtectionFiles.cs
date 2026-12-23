@@ -1,0 +1,102 @@
+using System.Text.Json;
+using ClaudeGuard.Wfp;
+
+namespace ClaudeGuard.Protection;
+
+/// <summary>
+/// Files under %ProgramData%\ClaudeGuard used by the WFP backend. Writes are atomic
+/// (temp file + replace). Only a fixed set of fields is written: no connection data,
+/// no proxy configuration, no credentials.
+/// </summary>
+public static class ProtectionFiles
+{
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    public static string Directory { get; set; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ClaudeGuard");
+
+    public static string StatusPath => Path.Combine(Directory, "protection-status.json");
+
+    public static string JournalPath => Path.Combine(Directory, "journal.json");
+
+    /// <summary>Files the inherited upstream backend leaves while its machine-wide changes are in force.</summary>
+    public static IReadOnlyList<string> LegacyResidue() =>
+        new[] { "dns-backup.json", "ipv6-backup.json", "firewall-backup.json" }
+            .Select(f => Path.Combine(Directory, f))
+            .Where(File.Exists)
+            .ToList();
+
+    public static void WriteStatus(ProtectionStatus status, IReadOnlyList<string> extraNotes)
+    {
+        var dto = new
+        {
+            schema = 1,
+            backend = "wfp",
+            utc = status.Utc,
+            state = status.State.ToString(),
+            protectedNow = status.State is ProtectionState.Blocked or ProtectionState.PathPermitted,
+            reason = status.Reason,
+            generation = status.Generation,
+            evidence = new
+            {
+                source = status.Evidence.Source,
+                paths = status.Evidence.Paths.Select(Describe).ToList(),
+                notes = status.Evidence.Notes,
+            },
+            enforcement = status.Enforcement is null ? null : new
+            {
+                baseObjectsPresent = status.Enforcement.BaseObjectsPresent,
+                allAppsBlocked = status.Enforcement.AllAppsBlocked,
+                apps = status.Enforcement.Apps.Select(a => new { path = a.ExecutablePath, exists = a.FileExists, ipv4Blocked = a.V4Blocked, ipv6Blocked = a.V6Blocked }).ToList(),
+                permits = status.Enforcement.OwnPermits.Count,
+                permitGeneration = status.Enforcement.PermitGeneration,
+            },
+            problems = status.Problems,
+            notes = extraNotes,
+        };
+        WriteAtomic(StatusPath, JsonSerializer.Serialize(dto, Json));
+    }
+
+    public static Journal ReadJournal()
+    {
+        try
+        {
+            return File.Exists(JournalPath) ? JsonSerializer.Deserialize<Journal>(File.ReadAllText(JournalPath)) ?? new Journal() : new Journal();
+        }
+        catch (JsonException)
+        {
+            return new Journal(); // unreadable journal: start clean, blocks are re-ensured anyway
+        }
+    }
+
+    public static void WriteJournal(Journal journal) => WriteAtomic(JournalPath, JsonSerializer.Serialize(journal, Json));
+
+    public static string Describe(VerifiedPath path) => path switch
+    {
+        VerifiedPath.LoopbackProxy p => $"loopback proxy port {p.Port}",
+        VerifiedPath.LoopbackService s => $"local service port {s.Port}",
+        VerifiedPath.Interface i => $"interface LUID {i.Luid:X}",
+        _ => path.ToString(),
+    };
+
+    private static void WriteAtomic(string path, string content)
+    {
+        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, content);
+        File.Move(temp, path, overwrite: true);
+    }
+}
+
+/// <summary>What the WFP backend last enforced, so a restart can tell what changed.</summary>
+public sealed class Journal
+{
+    public int Schema { get; set; } = 1;
+
+    /// <summary>Apps blocked at the last start (normalised paths).</summary>
+    public List<string> ProtectedApps { get; set; } = [];
+
+    public DateTime? LastStartUtc { get; set; }
+
+    public DateTime? LastCleanStopUtc { get; set; }
+}

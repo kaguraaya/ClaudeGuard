@@ -38,7 +38,7 @@ jobs:
   windows:
     name: Build and test (Windows)
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -58,6 +58,25 @@ jobs:
         if: always()
         shell: pwsh
         run: if (Test-Path TestResults/wfp-observations.jsonl) { Get-Content TestResults/wfp-observations.jsonl }
+      - name: Test leftovers (account and WFP objects)
+        shell: pwsh
+        run: |
+          # NonAdminTamperTests creates the local account cg_stduser; it must be gone.
+          net user cg_stduser 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw 'Test account cg_stduser still exists' }
+          Write-Output 'cg_stduser: removed'
+          # No WFP filter of any test provider (d1f0a6c2-...-9e2b7f3d6aNN) may be left.
+          netsh wfp show filters file=filters.xml | Out-Null
+          $left = Select-String -Path filters.xml -Pattern 'd1f0a6c2-58e3-4b7a-a1c4-9e2b7f3d6a' -SimpleMatch
+          if ($left) { $left | Select-Object -First 5 | Out-String | Write-Output; throw 'WFP test filters left behind' }
+          Write-Output 'WFP test filters: none left'
+      - name: Service lifecycle and idle overhead (real service)
+        shell: pwsh
+        run: ./scripts/ci/service-lifecycle.ps1 -ProbeDir tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe -OutFile TestResults/service-lifecycle.json
+      - name: Show service lifecycle results
+        if: always()
+        shell: pwsh
+        run: if (Test-Path TestResults/service-lifecycle.json) { Get-Content TestResults/service-lifecycle.json }
       - name: Vulnerable package scan
         shell: pwsh
         run: |

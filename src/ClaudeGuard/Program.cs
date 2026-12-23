@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Threading;
 using ClaudeGuard;
 using ClaudeGuard.Options;
+using ClaudeGuard.Protection;
+using ClaudeGuard.Wfp;
 using ClaudeGuard.Services;
 using Microsoft.Extensions.Options;
 using Serilog;
@@ -50,6 +52,16 @@ Log.Logger = loggerConfig.CreateLogger();
 // decides which one-shot action to invoke and then exits, exactly like the Tray app's
 // "Emergency Restore" / "Panic Reset" / "Run Diagnostics" buttons do (by launching this
 // same executable with these same flags as a child process).
+if (args.Contains("--status", StringComparer.OrdinalIgnoreCase))
+{
+    return RunStatus();
+}
+
+if (args.Contains("--uninstall-wfp", StringComparer.OrdinalIgnoreCase))
+{
+    return RunUninstallWfp();
+}
+
 if (args.Contains("--panic-reset", StringComparer.OrdinalIgnoreCase))
 {
     return await RunPanicResetAsync();
@@ -113,7 +125,18 @@ try
 
     ConfigureServices(builder.Services, builder.Configuration);
 
-    builder.Services.AddHostedService<VpnGuardianWorker>();
+    var protection = builder.Configuration.GetSection(ProtectionOptions.SectionName).Get<ProtectionOptions>() ?? new ProtectionOptions();
+    if (protection.UsesLegacyBackend)
+    {
+        // Explicit opt-in only: the inherited design rewrites machine-wide DNS / IPv6 /
+        // firewall defaults and can kill Claude. Kept for comparison; will be removed.
+        Log.Warning("Protection:Backend = Legacy: running the inherited upstream kill switch (modifies machine-wide settings)");
+        builder.Services.AddHostedService<VpnGuardianWorker>();
+    }
+    else
+    {
+        builder.Services.AddHostedService<ProtectionWorker>();
+    }
 
     builder.Services.AddWindowsService(options =>
     {
@@ -145,6 +168,7 @@ static void ConfigureServices(IServiceCollection services, IConfiguration config
     services.Configure<DnsGuardOptions>(configuration.GetSection(DnsGuardOptions.SectionName));
     services.Configure<FirewallOptions>(configuration.GetSection(FirewallOptions.SectionName));
     services.Configure<IPv6Options>(configuration.GetSection(IPv6Options.SectionName));
+    services.Configure<ProtectionOptions>(configuration.GetSection(ProtectionOptions.SectionName));
 
     services.AddHttpClient(nameof(PublicIpValidator));
 
@@ -163,22 +187,91 @@ static void ConfigureServices(IServiceCollection services, IConfiguration config
 
 static IHost BuildOneShotHost(string[] cliArgs)
 {
-    var builder = Host.CreateApplicationBuilder(cliArgs);
+    // Content root = the install folder, so `--status` reads the service's own
+    // appsettings.json whatever the current directory is.
+    var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = cliArgs, ContentRootPath = AppContext.BaseDirectory });
     ConfigureServices(builder.Services, builder.Configuration);
     return builder.Build();
+}
+
+static int RunStatus()
+{
+    // Queries BFE directly; works whether or not the service runs. Read-only.
+    var options = BuildOneShotHost(Array.Empty<string>()).Services.GetRequiredService<IOptions<ProtectionOptions>>().Value;
+    var apps = options.ProtectedApps.Select(AppEgressPolicy.NormalizePath).Distinct(StringComparer.Ordinal).ToList();
+    try
+    {
+        using var enforcement = WfpEnforcement.Open(WfpPolicyKeys.Production);
+        var state = enforcement.QueryState(apps);
+        var json = JsonSerializer.Serialize(new
+        {
+            baseObjectsPresent = state.BaseObjectsPresent,
+            allAppsBlocked = state.AllAppsBlocked,
+            apps = state.Apps,
+            filtersUnderOurProvider = state.OwnPermits.Count + state.UnexpectedFilters.Count + state.Apps.Sum(a => (a.V4Blocked ? 1 : 0) + (a.V6Blocked ? 1 : 0)),
+            problems = state.Problems.Where(p => !p.StartsWith("Expected ", StringComparison.Ordinal)).ToList(),
+            serviceStatusFile = File.Exists(ProtectionFiles.StatusPath) ? File.ReadAllText(ProtectionFiles.StatusPath) : null,
+        }, new JsonSerializerOptions { WriteIndented = true });
+        Console.WriteLine(json);
+        return state.AllAppsBlocked ? 0 : 2;
+    }
+    catch (WfpException ex) when (ex.IsAccessDenied)
+    {
+        Console.Error.WriteLine("Access denied: run as Administrator to query the WFP state.");
+        return 5;
+    }
+}
+
+static int RunUninstallWfp()
+{
+    // Removes only objects under ClaudeGuard's own provider: our blocks, our permits,
+    // our sublayer and provider. Never other software's filters. Stop the service first,
+    // or it re-creates the blocks.
+    Log.Warning("--uninstall-wfp invoked: removing every WFP object under the ClaudeGuard provider");
+    try
+    {
+        using var enforcement = WfpEnforcement.Open(WfpPolicyKeys.Production);
+        var removed = enforcement.Uninstall();
+        Console.WriteLine($"Removed {removed} ClaudeGuard WFP object(s). Protected apps are no longer blocked.");
+        return 0;
+    }
+    catch (WfpException ex)
+    {
+        Console.Error.WriteLine($"Removing ClaudeGuard WFP objects failed: {ex.Message}");
+        return ex.IsAccessDenied ? 5 : 1;
+    }
 }
 
 static async Task<int> RunPanicResetAsync()
 {
     Log.Warning("--panic-reset invoked: restoring every system change ClaudeGuard could have made");
+    var wfpExit = RunUninstallWfp();
+
+    // The inherited backend's machine-wide changes (DNS, IPv6, firewall profile defaults,
+    // its firewall rules) are restored from its own backup files - only if they exist.
+    // The WFP backend never makes those changes, and without backups we must not touch
+    // the machine (the legacy restore also restarts the DNS Client service).
+    if (ProtectionFiles.LegacyResidue().Count == 0)
+    {
+        Console.WriteLine("No backup files of the inherited backend found: DNS, IPv6 and firewall settings left untouched.");
+        Log.CloseAndFlush();
+        return wfpExit == 0 ? 0 : 1;
+    }
+
     using var host = BuildOneShotHost(Array.Empty<string>());
     var panicReset = host.Services.GetRequiredService<IPanicResetService>();
-
     var result = await panicReset.RunAsync(CancellationToken.None);
 
     foreach (var step in result.Steps)
     {
         Console.WriteLine(step);
+    }
+
+    if (wfpExit != 0)
+    {
+        Console.WriteLine("WFP removal failed - see above.");
+        Log.CloseAndFlush();
+        return 1;
     }
 
     Console.WriteLine(result.Success
@@ -219,14 +312,36 @@ static async Task<int> RunDiagnosticsAsync()
 
 static async Task<int> RunDisableProtectionAsync()
 {
-    Log.Warning("--disable-protection invoked: closing Claude and restoring normal network operation (protection stays off until re-enabled)");
+    // Never kills Claude (principle: network failures pause traffic, they do not kill
+    // apps). Stops the service so it does not re-create the blocks, then removes them.
+    Log.Warning("--disable-protection invoked: stopping the service and removing ClaudeGuard's WFP objects (protection stays off until the service is started again)");
     using var host = BuildOneShotHost(Array.Empty<string>());
+    try
+    {
+        using var service = new System.ServiceProcess.ServiceController("ClaudeGuard");
+        if (service.Status != System.ServiceProcess.ServiceControllerStatus.Stopped)
+        {
+            service.Stop();
+            service.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+        }
+    }
+    catch (InvalidOperationException)
+    {
+        // Service not installed: nothing to stop.
+    }
 
-    var claudeGuard = host.Services.GetRequiredService<IClaudeProcessGuardService>();
-    await claudeGuard.TerminateAsync(CancellationToken.None);
+    if (RunUninstallWfp() != 0)
+    {
+        Log.CloseAndFlush();
+        return 1;
+    }
 
-    var claudeOptions = host.Services.GetRequiredService<IOptionsMonitor<ClaudeOptions>>().CurrentValue;
-    await WaitForClaudeExitAsync(claudeOptions, TimeSpan.FromSeconds(15));
+    if (ProtectionFiles.LegacyResidue().Count == 0)
+    {
+        Console.WriteLine("Service stopped and ClaudeGuard WFP objects removed. Protection is now disabled.");
+        Log.CloseAndFlush();
+        return 0;
+    }
 
     var panicReset = host.Services.GetRequiredService<IPanicResetService>();
     var result = await panicReset.RunAsync(CancellationToken.None);
@@ -237,32 +352,11 @@ static async Task<int> RunDisableProtectionAsync()
     }
 
     Console.WriteLine(result.Success
-        ? "Claude closed and network state restored. Protection is now disabled."
-        : "Claude closed, but one or more restore steps failed - see the steps above and the log file for details.");
+        ? "Service stopped, ClaudeGuard WFP objects removed, legacy changes restored. Protection is now disabled."
+        : "WFP objects removed, but one or more legacy restore steps failed - see the steps above and the log file for details.");
 
     Log.CloseAndFlush();
     return result.Success ? 0 : 1;
-}
-
-static async Task WaitForClaudeExitAsync(ClaudeOptions options, TimeSpan timeout)
-{
-    var names = (options.ProcessNames.Count > 0 ? options.ProcessNames : new List<string> { "Claude" })
-        .Select(n => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n)
-        .Distinct(StringComparer.OrdinalIgnoreCase)
-        .ToList();
-
-    var deadline = DateTime.UtcNow + timeout;
-    while (DateTime.UtcNow < deadline)
-    {
-        if (names.All(n => Process.GetProcessesByName(n).Length == 0))
-        {
-            return;
-        }
-
-        await Task.Delay(300);
-    }
-
-    Log.Warning("Timed out waiting for all Claude-related processes to exit after --disable-protection");
 }
 
 static async Task<int> RunRestoreBackupAsync(string snapshotPath)

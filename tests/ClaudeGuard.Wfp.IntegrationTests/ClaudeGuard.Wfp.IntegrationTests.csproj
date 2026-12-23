@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ClaudeGuard.Wfp\ClaudeGuard.Wfp.csproj" />
+    <ProjectReference Include="..\..\src\ClaudeGuard\ClaudeGuard.csproj" />
     <!-- Build order only; the probe is copied next to the tests as a separate executable. -->
     <ProjectReference Include="..\..\tools\ClaudeGuard.TestProbe\ClaudeGuard.TestProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

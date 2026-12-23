@@ -5,11 +5,11 @@
 
 .DESCRIPTION
     Publishes the worker service (framework-dependent, win-x64) to the target
-    install directory, registers it as a Windows Service configured for plain
-    Automatic start (NOT delayed - the kill switch must be locking down DNS/
-    firewall/IPv6 before user applications, including Claude, get a chance to
-    start at boot), and configures failure-recovery actions so it restarts
-    itself if it ever crashes.
+    install directory, registers it as a Windows Service with plain Automatic
+    start, and configures failure-recovery actions so it restarts itself if it
+    ever crashes. Protection does not depend on the service running at boot: the
+    WFP blocks are persistent and stay in force across reboots and crashes; only
+    permits need the service.
 
 .PARAMETER InstallPath
     Directory the service binaries are published to.
@@ -26,7 +26,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ServiceName = "ClaudeGuard"
 $DisplayName = "ClaudeGuard"
-$Description = "[v0.1.0-dev, under reconstruction] Fail-closed VPN kill switch for Claude Desktop / Claude Code. Blocks DNS, network egress and Claude/Node processes whenever the configured VPN adapter is not healthy."
+$Description = "[v0.1.0-dev] Per-application network constraint for Claude Desktop / Claude Code: blocks the configured apps with WFP unless a verified proxy path is permitted. Does not change DNS, IPv6 or firewall defaults and never kills processes."
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CsProj = Join-Path $RepoRoot "src\ClaudeGuard\ClaudeGuard.csproj"
@@ -167,6 +167,8 @@ if (Test-Path $TrayExePath) {
 }
 
 Write-Host ""
-Write-Host "Use the tray icon's 'Select VPN Adapter...' menu item to pick your VPN adapter graphically -" -ForegroundColor Yellow
-Write-Host "no need to hand-edit appsettings.json for that. Use 'Open Configuration' for the remaining settings" -ForegroundColor Yellow
-Write-Host "(VPN client executable names, DNS kill-switch addresses, public IP providers, watchdog interval, log level)." -ForegroundColor Yellow
+Write-Host "Configure protection in appsettings.json, section 'Protection':" -ForegroundColor Yellow
+Write-Host "  ProtectedApps   full paths of the executables to protect (empty = nothing is enforced)" -ForegroundColor Yellow
+Write-Host "  Path            the TUN interface alias or loopback proxy port that counts as a verified path" -ForegroundColor Yellow
+Write-Host "  Loopback.Mode   Strict (default) or Balanced (compatibility; see docs/loopback-policy.md)" -ForegroundColor Yellow
+Write-Host "Check the real enforcement state any time with: ClaudeGuard.exe --status" -ForegroundColor Yellow

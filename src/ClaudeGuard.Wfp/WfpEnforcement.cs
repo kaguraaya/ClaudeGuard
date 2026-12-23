@@ -205,6 +205,16 @@ public sealed class WfpEnforcement : IDisposable
         }
     }
 
+    /// <summary>Removes one app's persistent blocks (the user stopped protecting it). Returns the number removed.</summary>
+    public int RemoveAppBlock(string executablePath)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return AppEgressPolicy.RemoveAppBlock(_static, _keys, executablePath);
+        }
+    }
+
     /// <summary>Removes every permit by closing the dynamic session. Blocks stay.</summary>
     public void RevokeAll()
     {

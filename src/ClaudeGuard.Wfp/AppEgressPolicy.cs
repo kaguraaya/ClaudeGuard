@@ -258,7 +258,7 @@ public static class AppEgressPolicy
         return deleted;
     }
 
-    internal static string NormalizePath(string path) => Path.GetFullPath(path).ToUpperInvariant();
+    public static string NormalizePath(string path) => Path.GetFullPath(path).ToUpperInvariant();
 
     private static string LayerLabel(WfpLayer layer) => layer == WfpLayer.AleAuthConnectV4 ? "IPv4" : "IPv6";
 

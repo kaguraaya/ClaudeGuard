@@ -1,0 +1,80 @@
+using ClaudeGuard.Wfp.Loopback;
+
+namespace ClaudeGuard.Protection;
+
+/// <summary>Configuration section "Protection" (v0.1 WFP backend).</summary>
+public sealed class ProtectionOptions
+{
+    public const string SectionName = "Protection";
+
+    /// <summary>
+    /// "Wfp" (default): per-application WFP enforcement; global DNS / IPv6 / firewall
+    /// defaults are never touched. "Legacy": the inherited upstream kill switch, which
+    /// rewrites machine-wide settings and kills processes; kept only for comparison and
+    /// will be removed. Anything else is treated as "Wfp".
+    /// </summary>
+    public string Backend { get; set; } = "Wfp";
+
+    /// <summary>
+    /// Full paths of the executables to protect. v0.1 has no automatic Claude discovery
+    /// yet (v0.2): listed apps are blocked unless a verified path permits them.
+    /// </summary>
+    public List<string> ProtectedApps { get; set; } = [];
+
+    public PathVerificationOptions Path { get; set; } = new();
+
+    /// <summary>
+    /// After evidence changes, how long it must stay the same before a new permit is
+    /// granted (debounces flapping networks). Revocation never waits.
+    /// </summary>
+    public int StabilityWindowMs { get; set; } = 1500;
+
+    /// <summary>Low-frequency watchdog: re-verify and re-check the real WFP state.</summary>
+    public int WatchdogSeconds { get; set; } = 60;
+
+    public LoopbackSettings Loopback { get; set; } = new();
+
+    public bool UsesLegacyBackend => string.Equals(Backend, "Legacy", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// v0.1 path verification is configuration-based ("lab" evidence) until the proxy
+/// adapters of v0.2 exist. Empty = no path is ever verified = protected apps stay blocked.
+/// </summary>
+public sealed class PathVerificationOptions
+{
+    /// <summary>Exact interface aliases (e.g. a TUN adapter's name) that count as a verified path while up.</summary>
+    public List<string> TunInterfaceAliases { get; set; } = [];
+
+    /// <summary>Loopback proxy ports that count as a verified path while owned by a listed core.</summary>
+    public List<ushort> LoopbackProxyPorts { get; set; } = [];
+
+    /// <summary>Full paths of the proxy cores allowed to own <see cref="LoopbackProxyPorts"/>.</summary>
+    public List<string> ProxyCoreExecutables { get; set; } = [];
+}
+
+public sealed class LoopbackSettings
+{
+    /// <summary>"Strict" (default, D-027) or "Balanced" (explicit compatibility mode).</summary>
+    public string Mode { get; set; } = "Strict";
+
+    public int RefreshSeconds { get; set; } = 5;
+
+    public List<ushort> AllowedPorts { get; set; } = [];
+
+    public List<string> AllowedPrograms { get; set; } = [];
+
+    public List<string> ExtraForwarders { get; set; } = [];
+
+    public bool GenericRuntimesNeedApproval { get; set; }
+
+    public LoopbackOptions ToOptions() => new()
+    {
+        Mode = string.Equals(Mode, "Balanced", StringComparison.OrdinalIgnoreCase) ? LoopbackMode.Balanced : LoopbackMode.Strict,
+        RefreshInterval = TimeSpan.FromSeconds(RefreshSeconds),
+        AllowedPorts = AllowedPorts,
+        AllowedPrograms = AllowedPrograms,
+        ExtraForwarders = ExtraForwarders,
+        GenericRuntimesNeedApproval = GenericRuntimesNeedApproval,
+    };
+}

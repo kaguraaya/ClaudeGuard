@@ -64,7 +64,7 @@ Name: "{commonstartup}\ClaudeGuard Tray"; Filename: "{app}\{#TrayExeName}"; Work
 
 [Run]
 Filename: "{sys}\sc.exe"; Parameters: "create {#ServiceName} binPath= ""{app}\{#AppExeName}"" start= auto obj= LocalSystem DisplayName= ""{#AppName}"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Windows Service..."
-Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""Fail-closed VPN kill switch for Claude Desktop / Claude Code. Blocks DNS, network egress and Claude/Node processes whenever the configured VPN adapter is not healthy."""; Flags: runhidden waituntilterminated
+Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""[v0.1.0-dev] Per-application network constraint for Claude Desktop / Claude Code: blocks the configured apps with WFP unless a verified proxy path is permitted. Does not change DNS, IPv6 or firewall defaults and never kills processes."""; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/30000/restart/30000/restart/30000"; Flags: runhidden waituntilterminated; StatusMsg: "Configuring service recovery..."
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated; StatusMsg: "Starting service..."
@@ -72,12 +72,13 @@ Filename: "{app}\{#TrayExeName}"; WorkingDir: "{app}"; Description: "Launch Clau
 
 [UninstallRun]
 ; Runs BEFORE files are removed (the exe is still present on disk at this point).
-; --panic-reset is the same service-independent, idempotent restore routine the Tray
-; app's Emergency Restore button and `ClaudeGuard.exe --panic-reset` use - see
-; PanicResetService - so uninstalling never leaves DNS/firewall/IPv6 locked down.
+; The service is stopped FIRST: while it runs it repairs its WFP blocks within
+; milliseconds. --panic-reset then removes every WFP object under ClaudeGuard's own
+; provider and restores the inherited backend's DNS/IPv6/firewall changes only if its
+; backup files exist, so uninstalling never leaves an app blocked or a setting changed.
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM {#TrayExeName} /F"; Flags: runhidden waituntilterminated; RunOnceId: "KillTray"
-Filename: "{app}\{#AppExeName}"; Parameters: "--panic-reset"; Flags: runhidden waituntilterminated; RunOnceId: "PanicReset"
 Filename: "{sys}\sc.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
+Filename: "{app}\{#AppExeName}"; Parameters: "--panic-reset"; Flags: runhidden waituntilterminated; RunOnceId: "PanicReset"
 Filename: "{sys}\sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteService"
 
 [Code]

@@ -1,0 +1,291 @@
+using System.Net.NetworkInformation;
+using ClaudeGuard.Interop;
+using ClaudeGuard.Models;
+using ClaudeGuard.Wfp;
+using ClaudeGuard.Wfp.Loopback;
+using Microsoft.Extensions.Options;
+
+namespace ClaudeGuard.Protection;
+
+/// <summary>
+/// The v0.1 service backend: per-application WFP enforcement.
+/// Start: lock first (persistent blocks), then verify a path and grant a permit in a
+/// dynamic session. Re-verify on network changes (debounced), on filter changes (lock
+/// repair) and on a low-frequency watchdog. Stop or crash: the dynamic session closes,
+/// so permits vanish and the persistent blocks stay. Never touches global DNS, IPv6,
+/// firewall defaults, other software's rules, and never kills processes.
+/// </summary>
+public sealed class ProtectionWorker : BackgroundService
+{
+    private readonly ILogger<ProtectionWorker> _logger;
+    private readonly IOptionsMonitor<ProtectionOptions> _options;
+    private readonly WfpPolicyKeys _keys;
+
+    public ProtectionWorker(ILogger<ProtectionWorker> logger, IOptionsMonitor<ProtectionOptions> options)
+        : this(logger, options, WfpPolicyKeys.Production)
+    {
+    }
+
+    internal ProtectionWorker(ILogger<ProtectionWorker> logger, IOptionsMonitor<ProtectionOptions> options, WfpPolicyKeys keys)
+    {
+        _logger = logger;
+        _options = options;
+        _keys = keys;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var options = _options.CurrentValue;
+        var apps = options.ProtectedApps.Select(AppEgressPolicy.NormalizePath).Distinct(StringComparer.Ordinal).ToList();
+        var notes = new List<string>();
+        var residue = ProtectionFiles.LegacyResidue();
+        if (residue.Count > 0)
+        {
+            notes.Add("Machine-wide changes of the inherited upstream backend may still be in force (backup files present). Run 'ClaudeGuard.exe --panic-reset' to restore them from their backups.");
+            _logger.LogWarning("Legacy backend residue found: {Files}", string.Join(", ", residue));
+        }
+
+        if (apps.Count == 0)
+        {
+            notes.Add("No protected applications configured (Protection:ProtectedApps). Nothing is enforced.");
+        }
+
+        _logger.LogInformation("WFP backend starting; {Count} protected app(s)", apps.Count);
+
+        using var enforcement = WfpEnforcement.Open(_keys);
+        ForgetRemovedApps(enforcement, apps);
+
+        var controller = new ProtectionController(
+            new WfpEnforcementAdapter(enforcement),
+            new ConfiguredPathVerifier(() => _options.CurrentValue.Path),
+            () => apps,
+            TimeSpan.FromMilliseconds(Math.Clamp(options.StabilityWindowMs, 0, 30_000)),
+            m => _logger.LogInformation("{Message}", m));
+        using var reverify = new Debouncer(TimeSpan.FromMilliseconds(500), () => controller.ReevaluateAsync("network change", stoppingToken));
+        using var ownerExit = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("path owner exited", stoppingToken));
+        using var owners = new OwnerWatch(ownerExit.Signal);
+        controller.Changed += s =>
+        {
+            Publish(s, notes);
+            owners.Watch(s.Evidence.Owners);
+        };
+
+        await controller.StartAsync(stoppingToken).ConfigureAwait(false);
+        ProtectionFiles.WriteJournal(new Journal { ProtectedApps = apps, LastStartUtc = DateTime.UtcNow });
+
+        using var watcherEngine = WfpEngine.Open($"{_keys.DisplayName} watcher", dynamic: false);
+        using var lockRepair = new Debouncer(TimeSpan.FromMilliseconds(200), () => controller.RepairLockAsync("filter change", stoppingToken));
+        using var watcher = WfpFilterWatcher.Start(watcherEngine, _keys.Provider, _ => lockRepair.Signal());
+
+        using var loopback = new LoopbackGuard(
+            enforcement,
+            options.Loopback.ToOptions(),
+            () => apps,
+            () => controller.PermittedProxyPorts,
+            m => _logger.LogInformation("{Message}", m));
+        loopback.Start();
+        if (loopback.Options.Mode == LoopbackMode.Balanced)
+        {
+            notes.Add("Local connections: Balanced (compatibility) mode is on. Limitations: classification by executable name; a port re-bound by a still-running process goes unnoticed until the next check. See docs/loopback-policy.md.");
+        }
+
+        NetworkAddressChangedEventHandler onAddress = (_, _) => reverify.Signal();
+        NetworkAvailabilityChangedEventHandler onAvailability = (_, _) => reverify.Signal();
+        NetworkChange.NetworkAddressChanged += onAddress;
+        NetworkChange.NetworkAvailabilityChanged += onAvailability;
+
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Clamp(options.WatchdogSeconds, 10, 3600)));
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            {
+                await controller.RepairLockAsync("watchdog", stoppingToken).ConfigureAwait(false);
+                await controller.ReevaluateAsync("watchdog", stoppingToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            NetworkChange.NetworkAddressChanged -= onAddress;
+            NetworkChange.NetworkAvailabilityChanged -= onAvailability;
+            var journal = ProtectionFiles.ReadJournal();
+            journal.LastCleanStopUtc = DateTime.UtcNow;
+            ProtectionFiles.WriteJournal(journal);
+            _logger.LogInformation("WFP backend stopping: permits are released with the dynamic session, blocks stay in force");
+        }
+    }
+
+    /// <summary>Apps blocked at the last start but no longer configured: the user removed them, so unblock them.</summary>
+    private void ForgetRemovedApps(WfpEnforcement enforcement, IReadOnlyCollection<string> apps)
+    {
+        var previous = ProtectionFiles.ReadJournal().ProtectedApps;
+        foreach (var removed in previous.Where(p => !apps.Contains(p, StringComparer.Ordinal)))
+        {
+            var n = enforcement.RemoveAppBlock(removed);
+            _logger.LogInformation("Protected app removed from configuration, {Count} block filter(s) deleted: {App}", n, removed);
+        }
+    }
+
+    private void Publish(ProtectionStatus status, IReadOnlyList<string> notes)
+    {
+        try
+        {
+            ProtectionFiles.WriteStatus(status, notes);
+
+            // Keep the inherited tray readable until it is rewritten (v0.3).
+            StatusSnapshotStore.Save(new StatusSnapshot
+            {
+                LastCheckUtc = status.Utc,
+                VpnHealthy = status.State == ProtectionState.PathPermitted,
+                VpnAdapterName = status.Evidence.Paths.Count > 0 ? string.Join(", ", status.Evidence.Paths.Select(ProtectionFiles.Describe)) : null,
+                FailureReasons = [status.Reason, .. status.Problems],
+                FirewallLockedDown = status.Enforcement?.AllAppsBlocked ?? false,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Writing the status file failed");
+        }
+
+        if (status.State == ProtectionState.Fault)
+        {
+            _logger.LogWarning("Protection fault: {Reason}; problems: {Problems}", status.Reason, string.Join("; ", status.Problems));
+        }
+        else
+        {
+            _logger.LogInformation("Protection state {State} (generation {Generation}): {Reason}", status.State, status.Generation, status.Reason);
+        }
+    }
+}
+
+/// <summary>Adapts <see cref="WfpEnforcement"/> to the controller's interface.</summary>
+public sealed class WfpEnforcementAdapter(WfpEnforcement inner) : IEnforcement
+{
+    public EnforcementState EnsureLocked(IReadOnlyCollection<string> apps) => inner.EnsureLocked(apps);
+
+    public long SetPermits(string group, IReadOnlyCollection<string> apps, IReadOnlyCollection<VerifiedPath> paths) => inner.SetPermits(group, apps, paths);
+
+    public EnforcementState QueryState(IReadOnlyCollection<string> apps) => inner.QueryState(apps);
+}
+
+/// <summary>
+/// Watches the processes a verified path depends on (e.g. the proxy core owning the
+/// loopback port) and signals as soon as one exits, so a permit never outlives its
+/// evidence by more than one re-verification. Event-driven, no polling.
+/// </summary>
+public sealed class OwnerWatch(Action onExit) : IDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<(int Pid, DateTime? StartUtc), (ProcessExitHandle Handle, RegisteredWaitHandle Wait)> _watches = [];
+    private readonly HashSet<(int Pid, DateTime? StartUtc)> _unwatchable = [];
+    private bool _disposed;
+
+    public void Watch(IReadOnlyList<(int Pid, DateTime? StartUtc)> owners)
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (var stale in _watches.Keys.Where(k => !owners.Contains(k)).ToList())
+            {
+                Remove(stale);
+            }
+
+            _unwatchable.IntersectWith(owners);
+
+            foreach (var owner in owners.Where(o => !_watches.ContainsKey(o)))
+            {
+                var handle = ListenerTable.OpenExitHandle(owner.Pid, owner.StartUtc);
+                if (handle is null)
+                {
+                    // Already gone or replaced: re-verify now - once per owner, so an owner
+                    // that cannot be opened (access denied) does not cause a re-verify loop;
+                    // the watchdog still covers it.
+                    if (_unwatchable.Add(owner))
+                    {
+                        onExit();
+                    }
+
+                    continue;
+                }
+
+                var wait = ThreadPool.RegisterWaitForSingleObject(handle, (_, _) => onExit(), null, Timeout.Infinite, executeOnlyOnce: true);
+                _watches[owner] = (handle, wait);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            foreach (var key in _watches.Keys.ToList())
+            {
+                Remove(key);
+            }
+        }
+    }
+
+    private void Remove((int, DateTime?) key)
+    {
+        var (handle, wait) = _watches[key];
+        wait.Unregister(null);
+        handle.Dispose();
+        _watches.Remove(key);
+    }
+}
+
+/// <summary>Runs an async action once after signals stop arriving for a quiet period.</summary>
+public sealed class Debouncer(TimeSpan quiet, Func<Task> action) : IDisposable
+{
+    private readonly Lock _gate = new();
+    private Timer? _timer;
+    private bool _disposed;
+
+    public void Signal()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _timer ??= new Timer(_ => Fire(), null, Timeout.Infinite, Timeout.Infinite);
+            _timer.Change(quiet, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _timer?.Dispose();
+        }
+    }
+
+    private void Fire()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception)
+            {
+                // The next event or the watchdog runs it again; errors are logged by the action.
+            }
+        });
+    }
+}
