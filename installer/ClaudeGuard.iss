@@ -12,7 +12,7 @@
 ; only the already-required .NET 10 runtime), then invokes ISCC against this script.
 
 #define AppName "ClaudeGuard"
-#define AppVersion "1.1.1"
+#define AppVersion "0.1.0-dev"
 #define AppPublisher "ClaudeGuard Contributors"
 #define AppExeName "ClaudeGuard.exe"
 #define TrayExeName "ClaudeGuard.Tray.exe"
@@ -22,6 +22,7 @@
 AppId={{B7B6E6C1-6E6E-4B7C-9B7C-2C1F6E7A9A11}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion=0.1.0.0
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/
 DefaultDirName={autopf}\ClaudeGuard

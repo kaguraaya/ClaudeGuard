@@ -28,22 +28,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot/common.ps1"
 $ServiceName = "ClaudeGuard"
-$ProviderKey = "5bc8688b-6840-4e71-99a6-8af204c23dcd"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $Work = Join-Path $env:RUNNER_TEMP "cg-lifecycle"
 $Install = Join-Path $Work "service"
 $StatusFile = Join-Path $env:ProgramData "ClaudeGuard\protection-status.json"
 
-$results = [ordered]@{}
-$failures = [System.Collections.Generic.List[string]]::new()
 $listeners = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
-
-function Check([string]$name, [bool]$ok, $detail = $null) {
-    $results["check: $name"] = [ordered]@{ ok = $ok; detail = $detail }
-    if (-not $ok) { $failures.Add("$name $(if ($detail) { ($detail | ConvertTo-Json -Compress -Depth 5) })") }
-    Write-Host ("[{0}] {1}" -f ($(if ($ok) { "PASS" } else { "FAIL" }), $name))
-}
 
 function Probe([string]$ip, [int]$port, [int]$timeoutMs = 2000) {
     $line = & $script:Probe tcp $ip $port $timeoutMs | Select-Object -Last 1
@@ -65,27 +57,6 @@ function Read-Status {
     try { return Get-Content $StatusFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
 }
 
-# Returns elapsed ms until the predicate holds, or -1 on timeout.
-function Wait-Until([scriptblock]$predicate, [int]$timeoutSec) {
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($sw.Elapsed.TotalSeconds -lt $timeoutSec) {
-        if (& $predicate) { return [int]$sw.ElapsedMilliseconds }
-        Start-Sleep -Milliseconds 50
-    }
-    return -1
-}
-
-function Global-Settings {
-    $dns = Get-DnsClientServerAddress -ErrorAction SilentlyContinue |
-        Sort-Object InterfaceAlias, AddressFamily |
-        ForEach-Object { "$($_.InterfaceAlias)|$($_.AddressFamily)|$($_.ServerAddresses -join ',')" }
-    $v6 = Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue |
-        Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.Enabled)" }
-    $fw = Get-NetFirewallProfile | Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.DefaultOutboundAction)|$($_.DefaultInboundAction)|$($_.Enabled)" }
-    $rules = (Get-NetFirewallRule -ErrorAction SilentlyContinue | Measure-Object).Count
-    return [ordered]@{ dns = $dns; ipv6 = $v6; firewallProfiles = $fw; firewallRuleCount = $rules }
-}
-
 function Service-Pid { (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").ProcessId }
 
 # Per-thread cumulative context-switch counters (thread id -> count).
@@ -101,12 +72,6 @@ function Switch-Delta($a, $b) {
     $sum = 0L
     foreach ($id in $b.Keys) { $sum += $(if ($a.ContainsKey($id)) { $b[$id] - $a[$id] } else { $b[$id] }) }
     return $sum
-}
-
-function ClaudeGuard-Filters {
-    $xml = Join-Path $Work "filters.xml"
-    netsh wfp show filters file="$xml" | Out-Null
-    return (Select-String -Path $xml -Pattern $ProviderKey -SimpleMatch | Measure-Object).Count
 }
 
 try {
@@ -163,7 +128,7 @@ try {
     & $Exe --status | Out-Null
     Check "--status reports all apps blocked (exit 0)" ($LASTEXITCODE -eq 0) $LASTEXITCODE
     $running = Global-Settings
-    Check "global settings unchanged while running" (($running | ConvertTo-Json -Depth 5) -eq ($before | ConvertTo-Json -Depth 5)) @{ before = $before; running = $running }
+    Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 
     # --- Idle overhead (production defaults: watchdog 60 s, loopback Strict) ----------
     Start-Sleep -Seconds 20   # let start-up work (JIT, first refreshes) settle
@@ -233,17 +198,19 @@ try {
     Check "service stopped: blocks in force (--status exit 0)" ($LASTEXITCODE -eq 0) $LASTEXITCODE
 
     # --- Uninstall ---------------------------------------------------------------------
-    $results.filtersBeforeUninstall = ClaudeGuard-Filters
+    $results.wfpBeforeUninstall = ClaudeGuard-WfpObjects $Work
+    Check "service stopped: exactly the 2 block filters left (netsh)" ($results.wfpBeforeUninstall.filterKeys.Count -eq 2) $results.wfpBeforeUninstall
     & $Exe --panic-reset | Write-Host
     Check "--panic-reset succeeded" ($LASTEXITCODE -eq 0) $LASTEXITCODE
     sc.exe delete $ServiceName | Out-Null
-    $results.filtersAfterUninstall = ClaudeGuard-Filters
-    Check "no WFP filter of the ClaudeGuard provider left" ($results.filtersAfterUninstall -eq 0) $results.filtersAfterUninstall
+    $results.wfpAfterUninstall = ClaudeGuard-WfpObjects $Work
+    $w = $results.wfpAfterUninstall
+    Check "no WFP object of ClaudeGuard left (filters, provider, sublayer; netsh)" ($w.filterXmlHits.Count -eq 0 -and $w.stateProviderHits -eq 0 -and $w.stateSublayerHits -eq 0) $w
     $statusJson = (& $Exe --status) -join "`n" | ConvertFrom-Json
     Check "provider and sublayer removed" (-not $statusJson.baseObjectsPresent)
     Check "protected app unblocked after uninstall" (Probe "127.0.0.1" $proxy.Port).ok
     $after = Global-Settings
-    Check "global settings unchanged after uninstall" (($after | ConvertTo-Json -Depth 5) -eq ($before | ConvertTo-Json -Depth 5)) @{ before = $before; after = $after }
+    Check "global settings unchanged after uninstall" (Same-Settings $after $before) @{ before = $before; after = $after }
 }
 catch {
     $failures.Add("script error: $_ at $($_.InvocationInfo.PositionMessage)")
@@ -257,14 +224,9 @@ finally {
         sc.exe delete $ServiceName | Out-Null
     }
 
-    $results.failures = $failures
-    New-Item -ItemType Directory -Path (Split-Path $OutFile) -Force | Out-Null
-    $results | ConvertTo-Json -Depth 8 | Set-Content $OutFile -Encoding utf8
+    Write-Results $OutFile
     $logs = Join-Path $env:ProgramData "ClaudeGuard\logs"
     if (Test-Path $logs) { Copy-Item $logs (Join-Path (Split-Path $OutFile) "service-logs") -Recurse -Force }
 }
 
-if ($failures.Count -gt 0) {
-    $failures | ForEach-Object { Write-Host "FAILED: $_" }
-    throw "$($failures.Count) lifecycle check(s) failed"
-}
+Throw-IfFailed
