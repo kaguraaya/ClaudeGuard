@@ -89,6 +89,10 @@ jobs:
           # Without -ConfirmTestVm the kit must refuse to run.
           $p = Start-Process powershell -ArgumentList '-NoProfile','-File','tools/vm-kit/Invoke-VmKit.ps1','-Scenario','dns' -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 2) { throw "kit ran without -ConfirmTestVm (exit $($p.ExitCode))" }
+          # Default output folder (no -OutDir) must work under Windows PowerShell 5.1 -File.
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-File','tools/vm-kit/Invoke-VmKit.ps1','-Scenario','listeners','-ListenMinutes','0','-NoPackage','-ConfirmTestVm' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0 -or -not (Get-ChildItem tools/vm-kit/results -Filter result.json -Recurse)) { throw "default output folder failed (exit $($p.ExitCode))" }
+          Remove-Item tools/vm-kit/results -Recurse -Force
           ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario dns -Label ci-runner -NoPackage -OutDir TestResults/vmkit -ConfirmTestVm
           $p = Start-Process tools/vm-kit/bin/ClaudeGuard.TestProbe.exe -ArgumentList 'listen','0.0.0.0','0' -PassThru -WindowStyle Hidden
           ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 1 -ClaudeProcessNames 'ClaudeGuard.TestProbe' -Label ci-standin -NoPackage -OutDir TestResults/vmkit -ConfirmTestVm

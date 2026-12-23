@@ -44,7 +44,9 @@ param(
     [ValidateSet("none", "desktop")] [string]$ClaudeLaunch = "none",
     [int]$ListenMinutes = 5,
     [string[]]$ClaudeProcessNames = @("claude", "Claude"),
-    [string]$OutDir = (Join-Path $PSScriptRoot "results"),
+    # Default: .\results next to this script (set below: Windows PowerShell 5.1 has no
+    # $PSScriptRoot in parameter defaults when run with -File).
+    [string]$OutDir = "",
     [switch]$NoPackage,
     # Required: confirms this is a disposable test VM (see the description above).
     [switch]$ConfirmTestVm
@@ -57,7 +59,9 @@ if (-not $ConfirmTestVm) {
     exit 2
 }
 $KitVersion = "0.2"
-$Probe = Join-Path $PSScriptRoot "bin\ClaudeGuard.TestProbe.exe"
+$KitRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $OutDir) { $OutDir = Join-Path $KitRoot "results" }
+$Probe = Join-Path $KitRoot "bin\ClaudeGuard.TestProbe.exe"
 $Names = @("api.anthropic.com", "claude.ai", "statsig.anthropic.com", "www.msftconnecttest.com")
 $NameWhitelist = '(^|\.)(anthropic\.com|claude\.ai|claude\.com|msftconnecttest\.com)\.?$'
 $ProxyProcessNames = @("verge-mihomo", "verge-mihomo-alpha", "mihomo", "clash-verge", "clash-verge-service", "v2rayN", "xray", "sing-box")
