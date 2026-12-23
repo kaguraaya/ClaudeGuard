@@ -97,6 +97,7 @@ jobs:
           if ($dns.dns.dnsClientEvents.Count -eq 0) { throw 'no DNS Client events captured' }
           if (@($dns.dns.dnsClientEvents | Where-Object { $_.caller -eq 'probe' }).Count -eq 0) { throw 'probe not identified as the DNS caller' }
           if (@($dns.dns.summary.systemResolverSentVia).Count -eq 0) { throw 'no DNS send attributed to an adapter' }
+          if (@($dns.dns.summary.systemResolverSentVia | Where-Object { $_.adapter -eq '' }).Count -gt 0) { throw 'DNS send without adapter name' }
           if ((Get-Content (Join-Path $runs[0].FullName 'result.json') -Raw) -match 'Blob') { throw 'raw DNS packet fields leaked into the result' }
           if ($lis.listeners.nonLoopback -lt 1) { throw 'stand-in listener on 0.0.0.0 not found' }
           if ((Get-WinEvent -ListLog 'Microsoft-Windows-DNS-Client/Operational').IsEnabled) { Write-Output 'note: DNS Client log was enabled before the kit ran' }

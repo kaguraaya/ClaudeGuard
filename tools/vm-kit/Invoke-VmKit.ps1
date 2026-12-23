@@ -94,7 +94,7 @@ function Interfaces {
     Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | ForEach-Object {
         $dns = @(Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses } | ForEach-Object { Ip-Class $_ })
         [ordered]@{
-            index = $_.ifIndex; alias = $_.Name; status = "$($_.Status)"; guid = "$($_.InterfaceGuid)".Trim('{}').ToLowerInvariant()
+            index = $_.ifIndex; alias = $_.Name; status = "$($_.Status)"
             looksLikeTun = (($_.Name + " " + $_.InterfaceDescription) -match $tunPattern)
             dnsServerClasses = $dns
         }
@@ -207,15 +207,15 @@ function Dns-Scenario {
     $r.dnsSenders = @($senders.Keys | Sort-Object | ForEach-Object { $p = $_ -split '\|'; [ordered]@{ application = $p[0]; verdict = $p[1]; port = $p[2]; destination = $p[3]; protocol = $p[4]; count = $senders[$_] } })
 
     # Verdict input: where the DNS Client service sent queries for whitelisted names
-    # (event 3009: AdapterName = interface GUID, DNSServerAddress already reduced to a class).
-    $byGuid = @{}
-    foreach ($i in $r.interfaces) { $byGuid[$i.guid] = $i }
+    # (event 3009: AdapterName = interface alias, DNSServerAddress already reduced to a class).
+    $tunPattern = 'wintun|tun|mihomo|meta|clash|sing|xray|v2ray|wireguard|tap'
+    $ipAliases = @{}
+    Get-NetIPInterface -ErrorAction SilentlyContinue | ForEach-Object { $ipAliases[$_.InterfaceAlias] = [string]$_.ifIndex }
     $sends = @{}
     foreach ($e in @($r.dnsClientEvents | Where-Object { $_.id -eq 3009 })) {
-        $g = ([string]$e.data["AdapterName"]).Trim('{}').ToLowerInvariant()
-        $i = $byGuid[$g]
-        $alias = if ($i) { $i.alias } else { "unknown-adapter" }
-        $tun = if ($i) { [bool]$i.looksLikeTun } else { $false }
+        $alias = [string]$e.data["AdapterName"]
+        $i = $r.interfaces | Where-Object { $_.alias -eq $alias -or ($ipAliases.ContainsKey($alias) -and [string]$_.index -eq $ipAliases[$alias]) } | Select-Object -First 1
+        $tun = if ($i) { [bool]$i.looksLikeTun } else { $alias -match $tunPattern }
         $key = "{0}|{1}|{2}" -f $alias, $tun, $e.data["DNSServerAddress"]
         if ($sends.ContainsKey($key)) { $sends[$key]++ } else { $sends[$key] = 1 }
     }
