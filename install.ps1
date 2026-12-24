@@ -132,6 +132,12 @@ if ($LASTEXITCODE -ne 0) {
 
 sc.exe description $ServiceName "$Description" | Out-Null
 
+# The service's own environment: a 4 MB gen0 GC budget (hex). The default budget follows
+# the CPU cache size and let the service grow to ~31-96 MB; with this it stays ~19 MB.
+# Keep in step with installer/ClaudeGuard.iss (a unit test checks).
+$ServiceEnvironment = @("DOTNET_GCgen0size=400000")
+New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name Environment -PropertyType MultiString -Value $ServiceEnvironment -Force | Out-Null
+
 # Restart on every failure (1st, 2nd, subsequent), 30s delay each time, reset failure
 # count after 1 day healthy. failureflag=1 makes recovery actions apply even when the
 # process exits with a non-zero code during a "clean" stop, not only on a hard crash.

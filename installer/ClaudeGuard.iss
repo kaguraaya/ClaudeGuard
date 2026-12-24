@@ -17,6 +17,11 @@
 #define AppExeName "ClaudeGuard.exe"
 #define TrayExeName "ClaudeGuard.Tray.exe"
 #define ServiceName "ClaudeGuard"
+; The service's own environment (v0.3 footprint): a 4 MB gen0 GC budget (hex value).
+; The default budget follows the CPU cache size and let the service grow to ~31-96 MB on
+; CI runners; with this it stays ~19 MB. Env-only GC knob (no runtimeconfig name).
+; Keep in step with install.ps1 (a unit test checks).
+#define ServiceEnvironment "DOTNET_GCgen0size=400000"
 ; Stops the service and waits (up to 60 s) until it is stopped and its process has exited
 ; (sc stop only asks). Passed by build-installer.ps1 as PowerShell -EncodedCommand
 ; arguments, so no quoting has to survive ISPP, [Run] and Pascal strings.
@@ -72,6 +77,7 @@ Name: "{commonstartup}\ClaudeGuard Tray"; Filename: "{app}\{#TrayExeName}"; Work
 [Run]
 Filename: "{sys}\sc.exe"; Parameters: "create {#ServiceName} binPath= ""{app}\{#AppExeName}"" start= auto obj= LocalSystem DisplayName= ""{#AppName}"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Windows Service..."
 Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""[v0.1.0-dev] Per-application network constraint for Claude Desktop / Claude Code: blocks Claude (found automatically) with WFP unless a verified proxy path is permitted. Does not change DNS, IPv6 or firewall defaults and never kills processes."""; Flags: runhidden waituntilterminated
+Filename: "{sys}\reg.exe"; Parameters: "add ""HKLM\SYSTEM\CurrentControlSet\Services\{#ServiceName}"" /v Environment /t REG_MULTI_SZ /d ""{#ServiceEnvironment}"" /f"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/30000/restart/30000/restart/30000"; Flags: runhidden waituntilterminated; StatusMsg: "Configuring service recovery..."
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated; StatusMsg: "Starting service..."

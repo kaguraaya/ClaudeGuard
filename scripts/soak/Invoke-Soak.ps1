@@ -36,9 +36,9 @@ param(
     [int]$ChurnMinutes = 60,
     [int]$EventSeconds = 60,
     [string]$OutDir = "TestResults/soak",
-    # NAME=VALUE pairs set in the service's environment (registry), e.g. GC knobs
-    # (DOTNET_GCConserveMemory=5, DOTNET_GCgen0size=0x400000) for footprint comparisons.
-    [string[]]$ServiceEnvironment = @()
+    # NAME=VALUE pairs set in the service's environment (registry). Default: what the
+    # installer sets. "none" = an empty environment (runtime defaults), for comparisons.
+    [string[]]$ServiceEnvironment = @("DOTNET_GCgen0size=400000")
 )
 
 $ErrorActionPreference = "Stop"
@@ -346,7 +346,7 @@ rules:
     Remove-Item $StatusFile -ErrorAction SilentlyContinue
     sc.exe create $ServiceName binPath= "`"$GuardExe`"" start= demand obj= LocalSystem | Out-Null
     sc.exe failure $ServiceName reset= 0 actions= restart/1000/restart/1000/restart/1000 | Out-Null
-    $ServiceEnvironment = @($ServiceEnvironment | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() })
+    $ServiceEnvironment = @($ServiceEnvironment | Where-Object { $_ -and $_.Trim() -and $_.Trim() -ne "none" } | ForEach-Object { $_.Trim() })
     $result.serviceEnvironment = $ServiceEnvironment
     if ($ServiceEnvironment.Count) {
         New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name Environment -PropertyType MultiString -Value $ServiceEnvironment -Force | Out-Null

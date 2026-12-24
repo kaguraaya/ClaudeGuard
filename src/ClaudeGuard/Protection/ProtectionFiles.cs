@@ -77,6 +77,7 @@ public static class ProtectionFiles
             gen2 = GC.CollectionCount(2),
             serverGc = System.Runtime.GCSettings.IsServerGC,
             latencyMode = System.Runtime.GCSettings.LatencyMode.ToString(),
+            gen0SizeSetting = Environment.GetEnvironmentVariable("DOTNET_GCgen0size"),
         };
     }
 

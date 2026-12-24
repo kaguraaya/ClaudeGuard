@@ -233,6 +233,7 @@ try {
     Set-Content (Join-Path $Install "appsettings.json") $shipped -Encoding utf8 -NoNewline
     Remove-Item $StatusFile -ErrorAction SilentlyContinue
     sc.exe create $ServiceName binPath= "`"$Exe`"" start= demand obj= LocalSystem | Out-Null
+    New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name Environment -PropertyType MultiString -Value @("DOTNET_GCgen0size=400000") -Force | Out-Null   # as the installer sets it
     Start-Service $ServiceName
     $up = Wait-Until { $s = Read-Status; $s -and $s.state } 30
     Check "shipped defaults: service starts and writes status" ($up -ge 0)

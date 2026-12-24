@@ -16,6 +16,11 @@ at 0.1.0; entries below this one are the upstream project's history.
   at ALE_AUTH_RECV_ACCEPT (IPv4/IPv6) per protected app plus a persistent loopback-only
   Permit; reported per app in `--status` (`inboundBlocked`), repaired like the outbound
   Block, removed when the option is turned off.
+- Lower memory: the installer and `install.ps1` give the service a 4 MB gen0 GC budget
+  (`DOTNET_GCgen0size=400000` in the service's registry environment). The default budget
+  follows the CPU cache size: in CI the service grew from ~18 MB to 31 MB on one runner type
+  and to ~96 MB on another, while the live managed heap stayed under 2 MB; with the budget
+  it stays ~19 MB. `--status`/status file report the runtime footprint (`runtime` block).
 - Soak workflow (`soak.yml`): shipped configuration with a real Mihomo TUN, 30 min idle
   and 60 min with a fault every minute, for evidence TTL 5 s and 2 s.
 

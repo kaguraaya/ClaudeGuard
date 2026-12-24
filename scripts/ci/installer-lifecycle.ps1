@@ -52,6 +52,7 @@ function Check-Installed([string]$route) {
     $ready = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Blocked" -and $s.enforcement.allAppsBlocked } 30
     $script:results["$route.status"] = Read-Status
     Check "${route}: default config (discovery on, no Claude on the runner) reports Blocked with nothing to enforce" ($ready -ge 0) (Read-Status)
+    Check "${route}: service runs with the 4 MB gen0 GC budget" ((Read-Status).runtime.gen0SizeSetting -eq "400000") (Read-Status).runtime
     & (Join-Path $AppDir "ClaudeGuard.exe") --status | Out-Null
     Check "${route}: --status exit 0" ($LASTEXITCODE -eq 0) $LASTEXITCODE
     $w = ClaudeGuard-WfpObjects $Work
