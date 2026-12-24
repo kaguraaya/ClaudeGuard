@@ -17,6 +17,12 @@ on:
       churn_minutes:
         description: Churn phase (minutes; empty = minutes.txt)
         default: ""
+      ttls:
+        description: Evidence TTLs as a JSON list
+        default: "[5, 2]"
+      service_env:
+        description: 'Service environment variants as a JSON list of ";"-separated NAME=VALUE strings ("" = none)'
+        default: '[""]'
 
 permissions:
   contents: read
@@ -32,13 +38,14 @@ env:
 
 jobs:
   soak:
-    name: TTL ${{ matrix.ttl }} s
+    name: TTL ${{ matrix.ttl }} s ${{ matrix.env }}
     runs-on: windows-2025
     timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
-        ttl: [5, 2]
+        ttl: ${{ fromJSON(inputs.ttls || '[5, 2]') }}
+        env: ${{ fromJSON(inputs.service_env || '[""]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -54,7 +61,8 @@ jobs:
           $m = @{}; Get-Content scripts/soak/minutes.txt | ForEach-Object { $k, $v = $_.Split("="); if ($v) { $m[$k.Trim()] = [int]$v } }
           $idle = if ("${{ inputs.idle_minutes }}") { [int]"${{ inputs.idle_minutes }}" } else { $m.idle }
           $churn = if ("${{ inputs.churn_minutes }}") { [int]"${{ inputs.churn_minutes }}" } else { $m.churn }
-          ./scripts/soak/Invoke-Soak.ps1 -TtlSeconds ${{ matrix.ttl }} -IdleMinutes $idle -ChurnMinutes $churn `
+          $envs = @("${{ matrix.env }}".Split(";") | Where-Object { $_.Trim() })
+          ./scripts/soak/Invoke-Soak.ps1 -TtlSeconds ${{ matrix.ttl }} -IdleMinutes $idle -ChurnMinutes $churn -ServiceEnvironment $envs `
             -ProbeDir tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe -OutDir TestResults/soak
       - name: Summary
         if: always()
@@ -64,6 +72,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: soak-ttl${{ matrix.ttl }}
+          name: soak-ttl${{ matrix.ttl }}-${{ strategy.job-index }}
           path: TestResults/soak
           if-no-files-found: warn

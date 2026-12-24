@@ -35,7 +35,10 @@ param(
     [int]$IdleMinutes = 30,
     [int]$ChurnMinutes = 60,
     [int]$EventSeconds = 60,
-    [string]$OutDir = "TestResults/soak"
+    [string]$OutDir = "TestResults/soak",
+    # NAME=VALUE pairs set in the service's environment (registry), e.g. GC knobs
+    # (DOTNET_GCConserveMemory=5, DOTNET_GCgen0size=0x400000) for footprint comparisons.
+    [string[]]$ServiceEnvironment = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -146,6 +149,11 @@ function Sample([string]$phase) {
         state = $s.state; generation = $s.generation; problems = @($s.problems).Count
         protectedPaths = @($s.enforcement.apps).Count; permits = $s.enforcement.permits
         logBytes = [long]((Get-ChildItem $LogDir -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum)
+        gcHeapMB = if ($s.runtime) { [math]::Round($s.runtime.gcHeapBytes / 1MB, 2) } else { $null }
+        gcCommittedMB = if ($s.runtime) { [math]::Round($s.runtime.gcCommittedBytes / 1MB, 2) } else { $null }
+        allocatedMB = if ($s.runtime) { [math]::Round($s.runtime.allocatedBytes / 1MB, 2) } else { $null }
+        gen0 = $s.runtime.gen0; gen1 = $s.runtime.gen1; gen2 = $s.runtime.gen2
+        statusUtc = $s.utc
     }
     ($row | ConvertTo-Json -Compress) | Add-Content $SamplesFile
     if ($s.state -eq "Fault") { $failures.Add("Fault state at $($row.utc): $($s.reason)") }
@@ -186,7 +194,7 @@ function Slope($rows, [string]$field) {
 
 function Growth($rows) {
     $o = [ordered]@{}
-    foreach ($f in "privateWorkingSetMB", "privateBytesMB", "handles", "threads", "protectedPaths", "logBytes") {
+    foreach ($f in "privateWorkingSetMB", "privateBytesMB", "gcHeapMB", "gcCommittedMB", "handles", "threads", "protectedPaths", "logBytes") {
         $vals = @($rows | ForEach-Object { [double]$_.$f })
         $o[$f] = [ordered]@{ first = $vals[0]; last = $vals[-1]; min = ($vals | Measure-Object -Minimum).Minimum; max = ($vals | Measure-Object -Maximum).Maximum; slopePerHour = (Slope $rows $f) }
     }
@@ -202,7 +210,19 @@ function Phase-Cpu($rows) {
         cpuPercentWholeMachine = [math]::Round($ms / 1000 / $secs * 100 / $Cpus, 4)
         cpuPercentOfOneCore = [math]::Round($ms / 1000 / $secs * 100, 4)
         contextSwitchesPerSecond = [math]::Round($cs / $secs, 2)
+        allocatedMBPerMinute = (Alloc-Rate $rows)
+        gcCounts = [ordered]@{ gen0 = $rows[-1].gen0 - $rows[0].gen0; gen1 = $rows[-1].gen1 - $rows[0].gen1; gen2 = $rows[-1].gen2 - $rows[0].gen2 }
     }
+}
+
+# Managed allocation rate from the status file's runtime block (written at most once a
+# minute while nothing changes, so timed by the status file's own timestamp).
+function Alloc-Rate($rows) {
+    $r = @($rows | Where-Object { $null -ne $_.allocatedMB -and $_.statusUtc })
+    if ($r.Count -lt 2) { return $null }
+    $secs = ([DateTime]$r[-1].statusUtc - [DateTime]$r[0].statusUtc).TotalSeconds
+    if ($secs -le 0) { return $null }
+    return [math]::Round(($r[-1].allocatedMB - $r[0].allocatedMB) / $secs * 60, 3)
 }
 
 # Fault rotation: name, do, undo (undone after the hold time).
@@ -326,6 +346,12 @@ rules:
     Remove-Item $StatusFile -ErrorAction SilentlyContinue
     sc.exe create $ServiceName binPath= "`"$GuardExe`"" start= demand obj= LocalSystem | Out-Null
     sc.exe failure $ServiceName reset= 0 actions= restart/1000/restart/1000/restart/1000 | Out-Null
+    $ServiceEnvironment = @($ServiceEnvironment | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() })
+    $result.serviceEnvironment = $ServiceEnvironment
+    if ($ServiceEnvironment.Count) {
+        New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name Environment -PropertyType MultiString -Value $ServiceEnvironment -Force | Out-Null
+        Log "service environment: $($ServiceEnvironment -join ' ')"
+    }
     $cleanup.Add({
             Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
             & $GuardExe --panic-reset 2>&1 | Out-Null

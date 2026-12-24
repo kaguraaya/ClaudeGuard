@@ -53,8 +53,31 @@ public static class ProtectionFiles
             },
             problems = status.Problems,
             notes = extraNotes,
+            runtime = RuntimeFootprint(),
         };
         WriteAtomic(StatusPath, JsonSerializer.Serialize(dto, Json));
+    }
+
+    /// <summary>
+    /// The service's own managed-memory figures (v0.3 footprint work): what the GC holds,
+    /// how much has been allocated since start, and how often each generation was collected.
+    /// Process-level numbers (private bytes, handles) are read from outside.
+    /// </summary>
+    internal static object RuntimeFootprint()
+    {
+        var gc = GC.GetGCMemoryInfo();
+        return new
+        {
+            gcHeapBytes = gc.HeapSizeBytes,
+            gcCommittedBytes = gc.TotalCommittedBytes,
+            gcFragmentedBytes = gc.FragmentedBytes,
+            allocatedBytes = GC.GetTotalAllocatedBytes(),
+            gen0 = GC.CollectionCount(0),
+            gen1 = GC.CollectionCount(1),
+            gen2 = GC.CollectionCount(2),
+            serverGc = System.Runtime.GCSettings.IsServerGC,
+            latencyMode = System.Runtime.GCSettings.LatencyMode.ToString(),
+        };
     }
 
     public static Journal ReadJournal()
