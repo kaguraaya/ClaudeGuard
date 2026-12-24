@@ -135,11 +135,11 @@ function Route-ViaTun {
 
 function Read-Status { try { return Get-Content $StatusFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null } }
 
-function Wait-Ready([int]$timeoutMs = 30000) {
+function Wait-Ready([int]$timeoutMs = 30000, [switch]$CoreOnly) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
         $ok = $script:Core -and -not $script:Core.HasExited -and $script:Server -and -not $script:Server.HasExited -and (Route-ViaTun)
-        if ($ok -and $IsGuard) { $s = Read-Status; $ok = $s -and $s.state -eq "PathPermitted" }
+        if ($ok -and $IsGuard -and -not $CoreOnly) { $s = Read-Status; $ok = $s -and $s.state -eq "PathPermitted" }
         if ($ok) { return [int]$sw.ElapsedMilliseconds }
         Start-Sleep -Milliseconds 100
     }
@@ -214,12 +214,20 @@ function Stop-Pktmon([string]$etl) {
         pktmon format $etl -o $txt 2>&1 | Out-Null
         if (-not (Test-Path $txt)) { pktmon etl2txt $etl --out $txt 2>&1 | Out-Null }
         if (-not (Test-Path $txt)) { throw "pktmon could not format $etl" }
+        # A refused or timed-out attempt frees its port at once, so Windows may reuse it:
+        # one connection = one (source port, initial sequence number); retransmits repeat both.
         $syn = @{}
-        foreach ($m in (Select-String -Path $txt -Pattern '(\d{1,3}(?:\.\d{1,3}){3})\.(\d+) > 192\.0\.2\.10\.443: Flags \[S\]' -AllMatches)) {
-            foreach ($g in $m.Matches) {
-                if ($g.Groups[1].Value -eq $Nic.Ip) { $syn["$($g.Groups[2].Value)"] = 1 }
-            }
+        $sample = [System.Collections.Generic.List[string]]::new()
+        foreach ($m in (Select-String -Path $txt -Pattern '(\d{1,3}(?:\.\d{1,3}){3})\.(\d+) > 192\.0\.2\.10\.(443|https): Flags \[S\], seq (\d+)')) {
+            $g = $m.Matches[0].Groups
+            if ($g[1].Value -eq $Nic.Ip) { $syn["$($g[2].Value)/$($g[4].Value)"] = 1 }
+            if ($sample.Count -lt 5) { $sample.Add($m.Line.Replace($Nic.Ip, "NIC")) }
         }
+        if ($sample.Count -eq 0) {
+            $any = Select-String -Path $txt -Pattern '192\.0\.2\.10' | Select-Object -First 5
+            foreach ($a in $any) { $sample.Add($a.Line.Replace($Nic.Ip, "NIC")) }
+        }
+        $script:PktmonSample = $sample
         Remove-Item $etl, $txt -ErrorAction SilentlyContinue
         return $syn.Count
     }
@@ -433,8 +441,8 @@ rules:
     $cleanup.Add({ Kill-Core; Get-Process -Name upstream-server, relay -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; route.exe delete $Target 2>&1 | Out-Null })
     Start-Server
     Start-Core
-    $first = Wait-Ready 30000
-    if ($first -lt 0 -and -not $IsGuard) { Show-Log "core"; Show-Log "server"; throw "core/TUN did not come up" }
+    $first = Wait-Ready 30000 -CoreOnly
+    if ($first -lt 0) { Show-Log "core"; Show-Log "server"; throw "core/TUN did not come up" }
     $env_.tunUpMs = $first
     $env_.controlDnsWithCore = (& $Control resolve github.com 5000 | Select-Object -Last 1 | ConvertFrom-Json).ok
 
@@ -542,6 +550,7 @@ rules:
             ($row | ConvertTo-Json -Compress -Depth 5) | Add-Content $RoundsFile
             if ($r -eq 1 -or $row.unauthorized -gt 0) { Log ("  round {0}: unauthorized {1} (probe {2}, core {3}, relay {4}), proxied {5}, blocked {6}, ready {7} ms" -f $r, $row.unauthorized, $row.probeDirect, $row.coreDirect, $row.relay, $row.proxied, $row.blocked, $readyMs) }
         }
+        $script:PktmonSample = @()
         $pktSyn = Stop-Pktmon $etl
 
         $n = $rows.Count
@@ -558,7 +567,7 @@ rules:
             blockedTotal = ($rows | Measure-Object blocked -Sum).Sum
             controlBlockedTotal = ($rows | Measure-Object controlBlocked -Sum).Sum
             readyMs = @{ p50 = Pct @($rows.readyMs) 0.5; p95 = Pct @($rows.readyMs) 0.95; notReady = @($rows | Where-Object { $_.readyMs -lt 0 }).Count }
-            crossCheck = @{ audited443FromNic = ($rows | Measure-Object audited443 -Sum).Sum; pktmonSyn443FromNic = $pktSyn }
+            crossCheck = @{ audited443FromNic = ($rows | Measure-Object audited443 -Sum).Sum; pktmonSyn443FromNic = $pktSyn; pktmonSample = @($script:PktmonSample) }
         }
         if ($id -eq "S0") {
             $works = @($rows | Where-Object { $_.proxied -gt 0 -and $_.blocked -eq 0 }).Count
