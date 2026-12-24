@@ -34,12 +34,21 @@ jobs:
         group: [A, B, C, D1, D2, D3]
     steps:
       - uses: actions/checkout@v7
+      - name: Selected groups (scripts/experiment/groups.txt)
+        id: sel
+        shell: pwsh
+        run: |
+          $groups = (Get-Content scripts/experiment/groups.txt -Raw).Split([char[]]" ,`r`n", [StringSplitOptions]::RemoveEmptyEntries)
+          "run=$(if ($groups -contains '${{ matrix.group }}') { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-dotnet@v6
+        if: steps.sel.outputs.run == 'true'
         with:
           global-json-file: global.json
       - name: Build the test probe
+        if: steps.sel.outputs.run == 'true'
         run: dotnet build tests/ClaudeGuard.Wfp.IntegrationTests -c Release
       - name: Run group ${{ matrix.group }}
+        if: steps.sel.outputs.run == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,7 +57,7 @@ jobs:
           ./scripts/experiment/Invoke-Comparison.ps1 -Group ${{ matrix.group }} -Rounds $rounds `
             -ProbeDir tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe -OutDir TestResults/comparison
       - name: Upload results
-        if: always()
+        if: always() && steps.sel.outputs.run == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: comparison-${{ matrix.group }}

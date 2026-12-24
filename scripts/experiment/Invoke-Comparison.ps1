@@ -6,7 +6,7 @@
 
 .DESCRIPTION
     Groups (one per run):
-      A   Mihomo (the Clash Verge Rev core) TUN, strict-route, no ClaudeGuard
+      A   Mihomo (the Clash Verge Rev core) TUN, no ClaudeGuard
       B   sing-box (a v2rayN core) TUN, strict-route, no ClaudeGuard
       C   Mihomo TUN + Windows Firewall rule: block the protected program on the physical NIC
       D1  Mihomo TUN + ClaudeGuard, Path:Source = Configured (TUN alias), Discovery off
@@ -175,8 +175,21 @@ function Get-Audit([datetime]$from, [datetime]$to) {
         if ($d.Direction -ne "%%14593") { continue }   # outbound only
         [pscustomobject]@{
             Id = $e.Id; Time = $e.TimeCreated.ToUniversalTime(); App = "$($d.Application)".ToLowerInvariant()
-            Src = $d.SourceAddress; DPort = [int]$d.DestPort; Proto = [int]$d.Protocol
+            Src = $d.SourceAddress; SPort = [int]$d.SourcePort; DPort = [int]$d.DestPort; Proto = [int]$d.Protocol
         }
+    }
+}
+
+# A pending connection is authorised again when interfaces or filters change (e.g. a TUN
+# adapter vanishing), which logs a second 5156/5157 for the same connection: count each
+# (event, application, protocol, source port) once within the attempt timeout; a port that
+# is reused by a later attempt (Windows may reuse it at once after a failed connect) counts again.
+function Unique-Connections($events) {
+    $last = @{}
+    foreach ($e in ($events | Sort-Object Time)) {
+        $key = "$($e.Id)|$($e.App)|$($e.Proto)|$($e.SPort)"
+        if (-not $last.ContainsKey($key) -or ($e.Time - $last[$key]).TotalMilliseconds -gt 2000) { $e }
+        $last[$key] = $e.Time
     }
 }
 
@@ -241,7 +254,7 @@ function Wilson([int]$k, [int]$n) {
     $den = 1 + $z * $z / $n
     $c = ($p + $z * $z / (2 * $n)) / $den
     $h = $z * [Math]::Sqrt($p * (1 - $p) / $n + $z * $z / (4 * $n * $n)) / $den
-    return @([Math]::Round([Math]::Max(0, $c - $h), 4), [Math]::Round([Math]::Min(1, $c + $h), 4))
+    return @([Math]::Round([Math]::Max(0.0, $c - $h), 4), [Math]::Round([Math]::Min(1.0, $c + $h), 4))
 }
 
 function Pct([double[]]$values, [double]$q) {
@@ -374,7 +387,11 @@ tun:
   device: $TunAlias
   auto-route: true
   auto-detect-interface: true
-  strict-route: true
+  # On Windows strict-route only adds dynamic WFP filters that block DNS (port 53) outside
+  # the TUN and IPv6 without a TUN v6 address; it does not affect the IP-level scenarios
+  # here. With this lab's narrow route-address it starved the runner's own DNS (the agent
+  # lost its connection after about an hour), so it is off.
+  strict-route: false
   route-address:
     - 192.0.2.0/24
   dns-hijack: []
@@ -525,7 +542,10 @@ rules:
             $pbr = Read-Burst $pb
             $cbr = Read-Burst $cb
             Start-Sleep -Milliseconds 1500
-            $ev = @(Get-Audit $t0.AddMilliseconds(-50) ([DateTime]::UtcNow))
+            $ev = @(Unique-Connections (Get-Audit $t0.AddMilliseconds(-50) ([DateTime]::UtcNow)))
+            # Disposable runner: clear the Security log after each round, so the next query
+            # does not scan everything earlier rounds logged (queries slowed down otherwise).
+            wevtutil cl Security | Out-Null
             Undo-Event $id
 
             $prot = @($ev | Where-Object { (Role $_.App) -eq "protected" })
