@@ -28,6 +28,16 @@
 //                                  "mixed port", printed) and a Clash-style controller on
 //                                  the named pipe that answers GET /version and /configs,
 //                                  reading the mode from <modeFile> on every request
+//   burst <tcp|udp> <ip> <port> <periodMs> <durationMs> <timeoutMs>
+//                                  start one attempt every periodMs for durationMs without
+//                                  waiting for earlier ones (TCP connect / one UDP datagram),
+//                                  then print a summary: attempts, ok, error names. Used by
+//                                  the comparison experiment; a TCP "ok" through a TUN only
+//                                  means the TUN stack accepted it, so the experiment's
+//                                  evidence is the WFP audit, not this summary
+//   relay <listenPort> <ip> <port> TCP relay: listen on 127.0.0.1 (0 = any), print the port,
+//                                  connect each client to <ip>:<port> and copy both ways
+//                                  (a stand-in for a local forwarder such as ssh -L)
 //
 // Output is one JSON object per line: {"op":..,"ok":..,"socketError":..,"ms":..}.
 // socketError is the WinSock error name (e.g. AccessDenied when WFP blocks a connect).
@@ -154,6 +164,86 @@ if (args.Length == 5 && args[0] == "tamper")
     }
 
     return 0;
+}
+
+if (args.Length == 7 && args[0] == "burst")
+{
+    var udpMode = args[1] == "udp";
+    var target = new IPEndPoint(IPAddress.Parse(args[2]), ushort.Parse(args[3]));
+    var period = int.Parse(args[4]);
+    var duration = int.Parse(args[5]);
+    var attemptTimeout = int.Parse(args[6]);
+    var tasks = new List<Task<string?>>();
+    var started = DateTime.UtcNow;
+    var clock = Stopwatch.StartNew();
+    while (clock.ElapsedMilliseconds < duration)
+    {
+        tasks.Add(udpMode ? SendUdpAsync(target) : ConnectOnceAsync(target, attemptTimeout));
+        var next = tasks.Count * period;
+        var wait = next - (int)clock.ElapsedMilliseconds;
+        if (wait > 0)
+        {
+            await Task.Delay(wait);
+        }
+    }
+
+    var results = await Task.WhenAll(tasks);
+    var errors = results.Where(r => r is not null).GroupBy(r => r!).Select(g => $"\"{g.Key}\":{g.Count()}");
+    Console.WriteLine($"{{\"op\":\"burst\",\"proto\":\"{args[1]}\",\"attempts\":{results.Length},\"ok\":{results.Count(r => r is null)},\"errors\":{{{string.Join(",", errors)}}},\"startUtc\":\"{started:O}\",\"endUtc\":\"{DateTime.UtcNow:O}\"}}");
+    return 0;
+
+    static async Task<string?> ConnectOnceAsync(IPEndPoint target, int timeout)
+    {
+        var (ok, error, _) = await ConnectAsync(target, timeout);
+        return ok ? null : error;
+    }
+
+    static async Task<string?> SendUdpAsync(IPEndPoint target)
+    {
+        try
+        {
+            using var udp = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            udp.Connect(target);
+            await udp.SendAsync(new byte[] { 0x43, 0x47 }, SocketFlags.None);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ErrorName(ex);
+        }
+    }
+}
+
+if (args.Length == 4 && args[0] == "relay")
+{
+    var listener = new TcpListener(IPAddress.Loopback, int.Parse(args[1]));
+    listener.Start();
+    var upstream = new IPEndPoint(IPAddress.Parse(args[2]), ushort.Parse(args[3]));
+    Console.WriteLine($"{{\"op\":\"relay\",\"ok\":true,\"port\":{((IPEndPoint)listener.LocalEndpoint).Port}}}");
+    Console.Out.Flush();
+    while (true)
+    {
+        var client = await listener.AcceptTcpClientAsync();
+        _ = Task.Run(async () =>
+        {
+            using (client)
+            using (var server = new TcpClient())
+            {
+                try
+                {
+                    using var cts = new CancellationTokenSource(2000);
+                    await server.ConnectAsync(upstream, cts.Token);
+                    var a = client.GetStream().CopyToAsync(server.GetStream());
+                    var b = server.GetStream().CopyToAsync(client.GetStream());
+                    await Task.WhenAny(a, b);
+                }
+                catch (Exception)
+                {
+                    // the client sees the connection close
+                }
+            }
+        });
+    }
 }
 
 if (args.Length < 3 || !IPAddress.TryParse(args[1], out var ip) || !ushort.TryParse(args[2], out var port))
