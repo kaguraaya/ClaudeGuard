@@ -62,31 +62,33 @@ public class OptionsDefaultsTests
     }
 
     [Fact]
-    public void PathSource_DefaultsToConfigured_AdapterEvidenceIsOptIn()
+    public void PathSource_DefaultsToAdapters_TtlFiveSeconds()
     {
+        // D-038: adapter evidence by default; TTL stays 5 s until the v0.3 resource measurement.
         var path = new ClaudeGuard.Protection.PathVerificationOptions();
-        Assert.Equal("Configured", path.Source);
-        Assert.False(path.UsesAdapters);
+        Assert.Equal("Adapters", path.Source);
+        Assert.True(path.UsesAdapters);
         Assert.Equal(5, path.EvidenceTtlSeconds);
 
-        // The shipped configuration keeps it that way.
+        // The shipped configuration says the same.
         var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         Assert.True(File.Exists(shipped), shipped);
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
-        Assert.Equal("Configured", doc.RootElement.GetProperty("Protection").GetProperty("Path").GetProperty("Source").GetString());
+        Assert.Equal("Adapters", doc.RootElement.GetProperty("Protection").GetProperty("Path").GetProperty("Source").GetString());
+        Assert.Equal(5, doc.RootElement.GetProperty("Protection").GetProperty("Path").GetProperty("EvidenceTtlSeconds").GetInt32());
     }
 
     [Fact]
-    public void ClaudeDiscovery_IsOptIn_IdeExtensionsExcluded()
+    public void ClaudeDiscovery_OnByDefault_IdeExtensionsExcluded()
     {
         var d = new ClaudeGuard.Protection.ProtectionOptions().Discovery;
-        Assert.False(d.Enabled);
+        Assert.True(d.Enabled);
         Assert.False(d.IncludeIdeExtensions);
 
         var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
         var discovery = doc.RootElement.GetProperty("Protection").GetProperty("Discovery");
-        Assert.False(discovery.GetProperty("Enabled").GetBoolean());
+        Assert.True(discovery.GetProperty("Enabled").GetBoolean());
         Assert.False(discovery.GetProperty("IncludeIdeExtensions").GetBoolean());
     }
 }

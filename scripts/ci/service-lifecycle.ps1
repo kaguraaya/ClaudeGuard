@@ -18,6 +18,10 @@
          re-granted by the watchdog (10 s from here on).
       7. Service stop: blocks stay. Uninstall (--panic-reset): every ClaudeGuard WFP
          object is gone and the app is unblocked.
+      8. Shipped defaults (Adapters + discovery, no proxy client, no Claude installed):
+         reinstall with the appsettings.json as published, measure idle overhead again,
+         check it owns no sockets, then uninstall.
+    Steps 2-7 use Source = "Configured" (the probe copy is no real proxy core).
     Writes TestResults/service-lifecycle.json; throws if any check fails.
 #>
 [CmdletBinding()]
@@ -74,6 +78,38 @@ function Switch-Delta($a, $b) {
     return $sum
 }
 
+function Measure-Idle([string]$setup) {
+    Start-Sleep -Seconds 20   # let start-up work (JIT, first refreshes) settle
+    $svcPid = Service-Pid
+    $p = Get-Process -Id $svcPid
+    $cpu0 = $p.TotalProcessorTime; $cs0 = Context-Switches $svcPid; $t0 = [DateTime]::UtcNow
+    Start-Sleep -Seconds $IdleSeconds
+    $p.Refresh()
+    $elapsed = ([DateTime]::UtcNow - $t0).TotalSeconds
+    $cs1 = Context-Switches $svcPid
+    return [ordered]@{
+        setup = $setup
+        seconds = [math]::Round($elapsed, 1)
+        warmupSeconds = 20
+        watchdogSeconds = 60
+        loopback = "Strict, nothing allowed (no periodic work)"
+        cpuPercentOfOneCore = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100, 4)
+        # The roadmap target (<= 0.1 %) is whole-machine CPU: per-core figure / logical CPUs.
+        logicalCpus = [Environment]::ProcessorCount
+        cpuPercentWholeMachine = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100 / [Environment]::ProcessorCount, 4)
+        cpuMs = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalMilliseconds, 1)
+        # Private working set (the roadmap's memory target) and private bytes are different counters.
+        privateWorkingSetMB = [math]::Round(((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$svcPid").WorkingSetPrivate) / 1MB, 1)
+        privateMemoryMB = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
+        workingSetMB = [math]::Round($p.WorkingSet64 / 1MB, 1)
+        handles = $p.HandleCount
+        threads = $p.Threads.Count
+        contextSwitchesPerSecond = [math]::Round((Switch-Delta $cs0 $cs1) / $elapsed, 2)
+        tcpConnections = (Get-NetTCPConnection -OwningProcess $svcPid -ErrorAction SilentlyContinue | Measure-Object).Count
+        udpEndpoints = (Get-NetUDPEndpoint -OwningProcess $svcPid -ErrorAction SilentlyContinue | Measure-Object).Count
+    }
+}
+
 try {
     # --- Prepare ---------------------------------------------------------------------
     Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
@@ -93,7 +129,10 @@ try {
     $results.externalReachableBeforeInstall = $externalBefore.ok
     Check "probe reaches proxy port before install" (Probe "127.0.0.1" $proxy.Port).ok
 
-    $settings = Get-Content (Join-Path $Install "appsettings.json") -Raw | ConvertFrom-Json
+    $shipped = Get-Content (Join-Path $Install "appsettings.json") -Raw
+    $settings = $shipped | ConvertFrom-Json
+    $results.shippedDefaults = [ordered]@{ pathSource = $settings.Protection.Path.Source; discovery = $settings.Protection.Discovery.Enabled; evidenceTtlSeconds = $settings.Protection.Path.EvidenceTtlSeconds }
+    $settings.Protection.Path.Source = "Configured"   # the probe copy below plays the core: lab lists
     $settings.Protection.ProtectedApps = @($script:Probe)
     $settings.Protection.Path.LoopbackProxyPorts = @($proxy.Port)
     $settings.Protection.Path.ProxyCoreExecutables = @($Core)
@@ -130,35 +169,8 @@ try {
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 
-    # --- Idle overhead (production defaults: watchdog 60 s, loopback Strict) ----------
-    Start-Sleep -Seconds 20   # let start-up work (JIT, first refreshes) settle
-    $svcPid = Service-Pid
-    $p = Get-Process -Id $svcPid
-    $cpu0 = $p.TotalProcessorTime; $cs0 = Context-Switches $svcPid; $t0 = [DateTime]::UtcNow
-    Start-Sleep -Seconds $IdleSeconds
-    $p.Refresh()
-    $elapsed = ([DateTime]::UtcNow - $t0).TotalSeconds
-    $cs1 = Context-Switches $svcPid
-    $results.idle = [ordered]@{
-        seconds = [math]::Round($elapsed, 1)
-        warmupSeconds = 20
-        watchdogSeconds = 60
-        loopback = "Strict, nothing allowed (no periodic work)"
-        cpuPercentOfOneCore = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100, 4)
-        # The roadmap target (<= 0.1 %) is whole-machine CPU: per-core figure / logical CPUs.
-        logicalCpus = [Environment]::ProcessorCount
-        cpuPercentWholeMachine = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalSeconds / $elapsed * 100 / [Environment]::ProcessorCount, 4)
-        cpuMs = [math]::Round(($p.TotalProcessorTime - $cpu0).TotalMilliseconds, 1)
-        # Private working set (the roadmap's memory target) and private bytes are different counters.
-        privateWorkingSetMB = [math]::Round(((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$svcPid").WorkingSetPrivate) / 1MB, 1)
-        privateMemoryMB = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
-        workingSetMB = [math]::Round($p.WorkingSet64 / 1MB, 1)
-        handles = $p.HandleCount
-        threads = $p.Threads.Count
-        contextSwitchesPerSecond = [math]::Round((Switch-Delta $cs0 $cs1) / $elapsed, 2)
-        tcpConnections = (Get-NetTCPConnection -OwningProcess $svcPid -ErrorAction SilentlyContinue | Measure-Object).Count
-        udpEndpoints = (Get-NetUDPEndpoint -OwningProcess $svcPid -ErrorAction SilentlyContinue | Measure-Object).Count
-    }
+    # --- Idle overhead (watchdog 60 s, loopback Strict, Configured path) --------------
+    $results.idle = Measure-Idle "Configured lab path verified, discovery on (nothing found)"
     Write-Host ("idle: " + ($results.idle | ConvertTo-Json -Compress))
     Check "service owns no sockets (no network requests)" ($results.idle.tcpConnections -eq 0 -and $results.idle.udpEndpoints -eq 0) $results.idle
 
@@ -216,6 +228,24 @@ try {
     Check "protected app unblocked after uninstall" (Probe "127.0.0.1" $proxy.Port).ok
     $after = Global-Settings
     Check "global settings unchanged after uninstall" (Same-Settings $after $before) @{ before = $before; after = $after }
+
+    # --- Shipped defaults: Adapters + discovery, nothing to find -----------------------
+    Set-Content (Join-Path $Install "appsettings.json") $shipped -Encoding utf8 -NoNewline
+    Remove-Item $StatusFile -ErrorAction SilentlyContinue
+    sc.exe create $ServiceName binPath= "`"$Exe`"" start= demand obj= LocalSystem | Out-Null
+    Start-Service $ServiceName
+    $up = Wait-Until { $s = Read-Status; $s -and $s.state } 30
+    Check "shipped defaults: service starts and writes status" ($up -ge 0)
+    $results.idleShippedDefaults = Measure-Idle "shipped appsettings.json: Source=Adapters, discovery on; no proxy client, no Claude installed"
+    $results.statusShippedDefaults = Read-Status
+    Write-Host ("idle (shipped defaults): " + ($results.idleShippedDefaults | ConvertTo-Json -Compress))
+    Check "shipped defaults: service owns no sockets" ($results.idleShippedDefaults.tcpConnections -eq 0 -and $results.idleShippedDefaults.udpEndpoints -eq 0) $results.idleShippedDefaults
+    Check "shipped defaults: not permitted without a proxy client" ($results.statusShippedDefaults.state -ne "PathPermitted") $results.statusShippedDefaults
+    Stop-Service $ServiceName
+    & $Exe --panic-reset | Out-Null
+    sc.exe delete $ServiceName | Out-Null
+    $after2 = Global-Settings
+    Check "shipped defaults: global settings unchanged after uninstall" (Same-Settings $after2 $before) @{ before = $before; after = $after2 }
 }
 catch {
     $failures.Add("script error: $_ at $($_.InvocationInfo.PositionMessage)")

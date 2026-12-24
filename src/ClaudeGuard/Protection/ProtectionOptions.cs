@@ -18,11 +18,11 @@ public sealed class ProtectionOptions
     /// <summary>
     /// Full paths of the executables to protect: listed apps are blocked unless a verified
     /// path permits them. Claude Desktop and Claude Code can also be found automatically
-    /// (<see cref="Discovery"/>, opt-in).
+    /// (<see cref="Discovery"/>, on by default).
     /// </summary>
     public List<string> ProtectedApps { get; set; } = [];
 
-    /// <summary>Automatic discovery of native Claude Desktop / Claude Code executables (off by default, D-037).</summary>
+    /// <summary>Automatic discovery of native Claude Desktop / Claude Code executables (on by default, D-037/D-038).</summary>
     public ClaudeGuard.Apps.DiscoveryOptions Discovery { get; set; } = new();
 
     public PathVerificationOptions Path { get; set; } = new();
@@ -48,11 +48,12 @@ public sealed class ProtectionOptions
 public sealed class PathVerificationOptions
 {
     /// <summary>
-    /// "Configured" (default): the lab lists below. "Adapters" (v0.2, opt-in): evidence from
-    /// Clash Verge Rev / v2rayN observation and their local controllers; the lists below are
-    /// then ignored. Anything else is treated as "Configured".
+    /// "Adapters" (default since v0.2, D-036/D-038): evidence from Clash Verge Rev / v2rayN
+    /// observation and their local controllers; the lists below are then ignored.
+    /// "Configured": only the lists below (manual setup, or a client without an adapter).
+    /// Anything else is treated as "Configured" (with empty lists nothing is permitted).
     /// </summary>
-    public string Source { get; set; } = "Configured";
+    public string Source { get; set; } = "Adapters";
 
     /// <summary>Adapter evidence is re-taken after this many seconds (mode switches raise no system event). 2–60.</summary>
     public int EvidenceTtlSeconds { get; set; } = 5;

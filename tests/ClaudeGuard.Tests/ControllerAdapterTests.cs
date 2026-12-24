@@ -490,6 +490,8 @@ public class AdapterPathVerifierTests
         var configured = new Fixed("configured");
         var adapters = new Fixed("adapters");
         var selector = new SelectingPathVerifier(() => options, configured, adapters);
+        Assert.Equal("adapters", (await selector.VerifyAsync(TestContext.Current.CancellationToken)).Source); // the default
+        options.Source = "Configured";
         Assert.Equal("configured", (await selector.VerifyAsync(TestContext.Current.CancellationToken)).Source);
         options.Source = "adapters";
         Assert.Equal("adapters", (await selector.VerifyAsync(TestContext.Current.CancellationToken)).Source);

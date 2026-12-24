@@ -168,7 +168,8 @@ if (Test-Path $TrayExePath) {
 
 Write-Host ""
 Write-Host "Configure protection in appsettings.json, section 'Protection':" -ForegroundColor Yellow
-Write-Host "  ProtectedApps   full paths of the executables to protect (empty = nothing is enforced)" -ForegroundColor Yellow
-Write-Host "  Path            the TUN interface alias or loopback proxy port that counts as a verified path" -ForegroundColor Yellow
+Write-Host "  Discovery       Claude Desktop / Claude Code are found and protected automatically (default on)" -ForegroundColor Yellow
+Write-Host "  ProtectedApps   extra full paths of executables to protect" -ForegroundColor Yellow
+Write-Host "  Path.Source     Adapters (default: reads Clash Verge Rev / v2rayN) or Configured (TUN alias / proxy port lists)" -ForegroundColor Yellow
 Write-Host "  Loopback.Mode   Strict (default) or Balanced (compatibility; see docs/loopback-policy.md)" -ForegroundColor Yellow
 Write-Host "Check the real enforcement state any time with: ClaudeGuard.exe --status" -ForegroundColor Yellow

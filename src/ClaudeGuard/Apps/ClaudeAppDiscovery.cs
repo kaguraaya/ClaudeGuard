@@ -82,8 +82,8 @@ public sealed record DiscoveryRoots(string WindowsApps, IReadOnlyList<string> Pr
 
 public sealed class DiscoveryOptions
 {
-    /// <summary>Off by default: discovered apps are added to the protected set only when enabled (D-037).</summary>
-    public bool Enabled { get; set; }
+    /// <summary>On by default (D-037/D-038): discovered Claude executables join the protected set.</summary>
+    public bool Enabled { get; set; } = true;
 
     /// <summary>Also protect Claude Code bundled in IDE extensions (outside the 1.0 scope).</summary>
     public bool IncludeIdeExtensions { get; set; }

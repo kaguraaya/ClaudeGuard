@@ -64,12 +64,12 @@ TTL.
 
 `Protection:Path:Source` picks the verifier on every verification (no restart needed).
 
-`Configured` (default, v0.1 "lab" evidence): the configured TUN alias exists, is unique
+`Configured` (v0.1 "lab" evidence; the default until D-038): the configured TUN alias exists, is unique
 and up; or the configured loopback port is owned only by the configured proxy-core
 executable. It does **not** prove that traffic goes through a working, non-direct
 upstream. Empty configuration = no path = protected apps stay blocked.
 
-`Adapters` (v0.2, opt-in): `AdapterPathVerifier`.
+`Adapters` (the default since v0.2, after the comparison experiment): `AdapterPathVerifier`.
 
 1. Snapshot of the fixed set of client/core process names, network adapters, and
    v2rayN's whitelisted settings.
@@ -104,7 +104,7 @@ domains (rules are not read), Xray's routing, upstream health.
 ## Protected applications and Claude discovery
 
 The protected set is `Protection:ProtectedApps` plus, with `Protection:Discovery:Enabled`
-(opt-in, v0.2), the Claude executables `ClaudeAppDiscovery` finds (`AppRegistry`,
+(on by default since v0.2), the Claude executables `ClaudeAppDiscovery` finds (`AppRegistry`,
 `ClaudeAppMonitor`). The controller reads the set on every call, so it can change while
 the service runs.
 

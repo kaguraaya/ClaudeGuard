@@ -28,7 +28,7 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
     Console.WriteLine(JsonSerializer.Serialize(new
     {
         observations,
-        note = "Read-only. Used for permits only when Protection:Path:Source is \"Adapters\" (opt-in, v0.2).",
+        note = "Read-only. Used for permits when Protection:Path:Source is \"Adapters\" (the default).",
     }, new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
     return 0;
 }
@@ -49,7 +49,7 @@ if (args.Contains("--discover-claude", StringComparer.OrdinalIgnoreCase))
         notes = scan.Notes,
         verificationPending = scan.VerificationPending,
         watchedFolders = discovery.WatchSpecs(),
-        note = "Read-only. Used only when Protection:Discovery:Enabled is true (opt-in, v0.2).",
+        note = "Read-only. Used when Protection:Discovery:Enabled is true (the default).",
     }, new JsonSerializerOptions { WriteIndented = true }));
     return 0;
 }

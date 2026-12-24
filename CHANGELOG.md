@@ -10,6 +10,17 @@ and this project uses [Semantic Versioning](https://semver.org/).
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
 
+### Changed
+
+- Defaults after the v0.2 comparison experiment: Claude discovery is on
+  (`Protection:Discovery:Enabled = true`) and path evidence comes from the proxy-client
+  adapters (`Protection:Path:Source = "Adapters"`); `EvidenceTtlSeconds` stays 5. Set
+  `"Source": "Configured"` to use the TUN alias / proxy port lists instead. Results are
+  summarised in the README.
+- CI service lifecycle: the scripted checks set `Source = "Configured"` explicitly, and a
+  new last step reinstalls with the shipped `appsettings.json` and measures idle overhead
+  with these defaults.
+
 ### Added
 
 - `ClaudeGuard.Wfp`: per-application WFP enforcement (persistent block, permits in a

@@ -65,7 +65,7 @@ Name: "{commonstartup}\ClaudeGuard Tray"; Filename: "{app}\{#TrayExeName}"; Work
 
 [Run]
 Filename: "{sys}\sc.exe"; Parameters: "create {#ServiceName} binPath= ""{app}\{#AppExeName}"" start= auto obj= LocalSystem DisplayName= ""{#AppName}"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Windows Service..."
-Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""[v0.1.0-dev] Per-application network constraint for Claude Desktop / Claude Code: blocks the configured apps with WFP unless a verified proxy path is permitted. Does not change DNS, IPv6 or firewall defaults and never kills processes."""; Flags: runhidden waituntilterminated
+Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""[v0.1.0-dev] Per-application network constraint for Claude Desktop / Claude Code: blocks Claude (found automatically) with WFP unless a verified proxy path is permitted. Does not change DNS, IPv6 or firewall defaults and never kills processes."""; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/30000/restart/30000/restart/30000"; Flags: runhidden waituntilterminated; StatusMsg: "Configuring service recovery..."
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated; StatusMsg: "Starting service..."

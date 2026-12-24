@@ -13,11 +13,15 @@ are kept.
 > [!WARNING]
 > **Status: v0.1.0-dev, not ready for real protection.** The service now runs the new
 > per-application WFP backend by default (see [Current behaviour](#current-behaviour-v010-dev)).
-> v0.2 parts are in, all opt-in and not yet tried against the real clients: automatic
-> discovery of Claude Desktop / Claude Code (`Protection:Discovery:Enabled`; otherwise you
-> list the executables) and proxy adapters (`Protection:Path:Source = "Adapters"`).
-> With the defaults, a "verified path" only means the configured TUN interface is up or
-> the configured loopback port is owned by the configured proxy core.
+> The v0.2 parts are on by default but have not yet been tried against the real client
+> GUIs (only against their official cores, in CI): automatic discovery of Claude Desktop /
+> Claude Code (`Protection:Discovery:Enabled`) and proxy adapters
+> (`Protection:Path:Source = "Adapters"`: evidence read from Clash Verge Rev / Mihomo and
+> v2rayN). If an adapter cannot read your client (for example a named-pipe permission it
+> does not expect), Claude stays blocked and `--status` says why; you can fall back to
+> `"Source": "Configured"` with your TUN alias or proxy port. A comparison against the
+> proxy clients alone and a Windows Firewall rule is summarised under
+> [Comparison experiment](#comparison-experiment-v02).
 > The inherited upstream kill switch (rewrites DNS, disables IPv6, flips firewall
 > defaults, kills Claude) is still in the code but runs only if you set
 > `Protection:Backend` to `Legacy`; it will be removed.
@@ -25,7 +29,7 @@ are kept.
 ## Current behaviour (v0.1.0-dev)
 
 - **Lock first.** At start the service adds persistent WFP block filters for every
-  executable in `Protection:ProtectedApps` (IPv4 and IPv6), under ClaudeGuard's own
+  Claude executable discovery finds and every one in `Protection:ProtectedApps` (IPv4 and IPv6), under ClaudeGuard's own
   provider and sublayer. They stay in force when the service stops, crashes or the
   machine reboots.
 - **Permit only a verified path.** A permit (TUN interface, or the proxy's loopback
@@ -53,11 +57,12 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
 ```jsonc
 "Protection": {
   "Backend": "Wfp",                        // "Legacy" = inherited kill switch (not recommended)
-  "ProtectedApps": [ "C:\\Path\\To\\claude.exe" ],  // full paths; empty = nothing enforced
-  "Discovery": { "Enabled": false, "IncludeIdeExtensions": false },  // v0.2: find Claude automatically (opt-in, below)
+  "ProtectedApps": [],                     // extra full paths to protect (Claude itself is found by discovery)
+  "Discovery": { "Enabled": true, "IncludeIdeExtensions": false },  // find Claude automatically (below)
   "Path": {
-    "Source": "Configured",                // "Adapters" = v0.2 evidence from Clash Verge Rev / v2rayN (opt-in, below)
+    "Source": "Adapters",                  // evidence from Clash Verge Rev / v2rayN (below); "Configured" = the lists below
     "EvidenceTtlSeconds": 5,               // Adapters: evidence is re-taken this often
+    // Used only with "Source": "Configured":
     "TunInterfaceAliases": [ "Mihomo" ],   // a TUN adapter that counts as the verified path while up
     "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
     "ProxyCoreExecutables": [ "C:\\...\\verge-mihomo.exe" ]  // ...owned only by this core
@@ -78,7 +83,7 @@ verifies this on every run), `--observe-proxy` (what the proxy clients run, incl
 what their local controllers report) and `--discover-claude` (which Claude executables
 discovery would protect and which folders it would watch).
 
-**Claude discovery (v0.2, opt-in: `"Discovery": { "Enabled": true }`).** The service
+**Claude discovery (v0.2, on by default; `"Discovery": { "Enabled": false }` turns it off).** The service
 finds and protects native Claude Desktop and Claude Code itself, for every user profile,
 by fixed rules rather than a disk scan:
 
@@ -110,7 +115,7 @@ by fixed rules rather than a disk scan:
   Claude Desktop is a full-trust desktop package and not in an AppContainer; whether WFP
   sees its package SID has not been verified, so the per-version folder path is used.
 
-**Adapter evidence (v0.2, opt-in: `"Source": "Adapters"`).** Instead of lab lists,
+**Adapter evidence (v0.2, the default: `"Source": "Adapters"`).** Instead of lab lists,
 ClaudeGuard observes Clash Verge Rev / Mihomo and v2rayN and asks their cores' local
 controllers, read-only (GET only, whitelisted fields; never a secret, node, subscription,
 rule or connection): Mihomo over its `verge-mihomo…` named pipe, accepted only if the
@@ -124,6 +129,31 @@ permitted. Not checked, and listed as such in the status: whether a *rule* sends
 domains DIRECT, Xray's routing, and upstream health. Mode switches raise no system event,
 so evidence expires after `EvidenceTtlSeconds` and is re-taken; a switch to `direct`
 revokes the permit at the next check (CI proves this with a stand-in core).
+
+## Comparison experiment (v0.2)
+
+Before making these defaults, ClaudeGuard was compared with the alternatives on disposable
+GitHub Actions runners (`.github/workflows/comparison.yml`, `scripts/experiment`): the
+official Mihomo and sing-box cores in TUN mode on their own, Mihomo plus a Windows Firewall
+rule that blocks the protected program on the physical adapter, and ClaudeGuard with lab
+lists / adapters / adapters + discovery. 12 scenarios, 30 rounds each; the endpoint is a
+TEST-NET address, so no third-party traffic is produced; evidence is the WFP audit log,
+cross-checked with a packet capture on the physical adapter. Rounds with at least one
+direct connection (out of 30):
+
+| Scenario | Core alone | Firewall rule | ClaudeGuard (lab lists) | ClaudeGuard (default: adapters + discovery) |
+|---|---|---|---|---|
+| Core crash; TUN off; more specific route; UDP during a crash; guard process killed | 30 | 0 | 0 | 0 |
+| Local relay during a crash | 30 | 30 | 0 | 0 |
+| New Claude version folder during a crash | 30 | 30 | 30 | 0 |
+| Mode `direct` / global DIRECT | 30 | 30 | 30 | 30, stopped about 6 s after the switch |
+| A rule group switched to DIRECT | 30 | 30 | 30 | 30 (rules are not read) |
+
+No group blocked the unprotected control program or broke other programs' DNS, and Claude
+stayed usable through the proxy in every steady-state round. In `direct` mode the core
+itself sends the traffic, so no per-program block can stop it; with adapters ClaudeGuard
+notices the mode within `EvidenceTtlSeconds` and blocks Claude until the mode is back.
+Not covered yet: the real client GUIs, Xray TUN, IPv6, sleep and network changes.
 
 ## Roadmap
 

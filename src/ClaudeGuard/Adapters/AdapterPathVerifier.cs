@@ -5,7 +5,7 @@ using ClaudeGuard.Wfp.Loopback;
 namespace ClaudeGuard.Adapters;
 
 /// <summary>
-/// v0.2 verifier (opt-in: Protection:Path:Source = "Adapters"). Turns proxy observations
+/// v0.2 verifier (the default, Protection:Path:Source = "Adapters"). Turns proxy observations
 /// into permits, only on positive evidence:
 /// <list type="bullet">
 /// <item>TUN: the client's TUN is expected and its adapter is up, AND the core that runs

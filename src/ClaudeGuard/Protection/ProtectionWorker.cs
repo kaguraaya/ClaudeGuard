@@ -46,7 +46,7 @@ public sealed class ProtectionWorker : BackgroundService
             _logger.LogWarning("Legacy backend residue found: {Files}", string.Join(", ", residue));
         }
 
-        // Claude discovery (opt-in): the first scan runs before the lock, so discovered apps
+        // Claude discovery (on by default): the first scan runs before the lock, so discovered apps
         // are blocked by the same EnsureLocked as the configured ones.
         ClaudeAppMonitor? monitor = null;
         ProtectionController? controllerRef = null;

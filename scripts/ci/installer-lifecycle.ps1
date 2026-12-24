@@ -51,7 +51,7 @@ function Check-Installed([string]$route) {
     Check "${route}: program files present" (Test-Path (Join-Path $AppDir "ClaudeGuard.exe"))
     $ready = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Blocked" -and $s.enforcement.allAppsBlocked } 30
     $script:results["$route.status"] = Read-Status
-    Check "${route}: default config reports Blocked with nothing to enforce" ($ready -ge 0) (Read-Status)
+    Check "${route}: default config (discovery on, no Claude on the runner) reports Blocked with nothing to enforce" ($ready -ge 0) (Read-Status)
     & (Join-Path $AppDir "ClaudeGuard.exe") --status | Out-Null
     Check "${route}: --status exit 0" ($LASTEXITCODE -eq 0) $LASTEXITCODE
     $w = ClaudeGuard-WfpObjects $Work
