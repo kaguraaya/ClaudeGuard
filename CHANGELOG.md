@@ -33,7 +33,8 @@ at 0.1.0; entries below this one are the upstream project's history.
 - Cheaper verification: the process list comes from a Toolhelp snapshot instead of
   `Process.GetProcesses`, file versions are cached per running core, and adapters come
   from one `GetAdaptersAddresses` call. `--measure-alloc` reports bytes and CPU per stage.
-  ALLOC_RESULT
+  Per verification (latest Mihomo, CI runner): about 295 KB and 20 ms of CPU before,
+  about 55 KB and 5.5 ms after.
 - Soak workflow (`soak.yml`): shipped configuration with a real Mihomo TUN, 30 min idle
   and 60 min with a fault every minute, for evidence TTL 5 s and 2 s.
 

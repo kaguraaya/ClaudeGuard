@@ -182,7 +182,13 @@ latest release. Each version runs with the core's own process lookup on and off,
 Mihomo also over its named pipe (`compat.yml`, also run weekly against new releases).
 Older cores report `\Device\HarddiskVolumeN\…` process paths; these are translated, and
 any path form ClaudeGuard cannot compare falls back to the socket match, never to "not
-protected". Cost: RULECHECK_COST.
+protected".
+
+Cost, measured with `--measure-alloc` against the latest Mihomo on a CI runner (five
+connections in the list): a verification takes about 55 KB of short-lived allocations and
+5.5 ms of CPU with the check off, and about 102 KB and 9–10 ms with it on. That is about
++47 KB and +4 ms per check, or about 3 s of CPU per hour at the default 5 s interval. The
+cost grows with the number of open connections the core reports.
 
 ## Comparison experiment (v0.2)
 
