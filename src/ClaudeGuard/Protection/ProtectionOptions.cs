@@ -36,6 +36,14 @@ public sealed class ProtectionOptions
     /// <summary>Low-frequency watchdog: re-verify and re-check the real WFP state.</summary>
     public int WatchdogSeconds { get; set; } = 60;
 
+    /// <summary>
+    /// D-026: also block inbound connections to protected apps (persistent, like the
+    /// outbound Block); loopback inbound (OAuth callbacks, local tools) stays allowed.
+    /// Off until the listeners of Claude Desktop / Claude Code have been inventoried on a
+    /// real installation.
+    /// </summary>
+    public bool BlockInbound { get; set; }
+
     public LoopbackSettings Loopback { get; set; } = new();
 
     public bool UsesLegacyBackend => string.Equals(Backend, "Legacy", StringComparison.OrdinalIgnoreCase);

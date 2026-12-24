@@ -67,6 +67,7 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
     "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
     "ProxyCoreExecutables": [ "C:\\...\\verge-mihomo.exe" ]  // ...owned only by this core
   },
+  "BlockInbound": false,                   // also refuse inbound connections except loopback (below)
   "StabilityWindowMs": 1500,
   "WatchdogSeconds": 60,
   "Loopback": { "Mode": "Strict", "AllowedPorts": [], "AllowedPrograms": [] }
@@ -129,6 +130,16 @@ permitted. Not checked, and listed as such in the status: whether a *rule* sends
 domains DIRECT, Xray's routing, and upstream health. Mode switches raise no system event,
 so evidence expires after `EvidenceTtlSeconds` and is re-taken; a switch to `direct`
 revokes the permit at the next check (CI proves this with a stand-in core).
+
+**Inbound blocking (opt-in: `"BlockInbound": true`).** The outbound Block does not
+cover connections a protected app *accepts*: the replies would leave through the physical
+adapter, not the proxy. With this option each protected app also gets a persistent Block
+at WFP's inbound-accept layer (IPv4 and IPv6) plus a persistent Permit for loopback, so
+local callbacks (for example an OAuth redirect to `localhost`) keep working and
+connections from other machines are refused, also while the service is stopped. It is
+off by default until the listeners of Claude Desktop and Claude Code have been checked on
+a real installation. CI proves the Block refuses connections and the loopback Permit lets
+them through; refusal of a real remote peer needs a second machine and is not yet tested.
 
 ## Comparison experiment (v0.2)
 

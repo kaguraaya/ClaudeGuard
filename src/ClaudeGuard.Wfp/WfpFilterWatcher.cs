@@ -41,7 +41,7 @@ public sealed unsafe class WfpFilterWatcher : IDisposable
         var watcher = new WfpFilterWatcher(engine, handler);
         try
         {
-            foreach (var layer in AppEgressPolicy.Layers)
+            foreach (var layer in AppEgressPolicy.AllLayers)
             {
                 watcher.Subscribe(provider, layer);
             }

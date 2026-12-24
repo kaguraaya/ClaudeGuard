@@ -10,6 +10,15 @@ and this project uses [Semantic Versioning](https://semver.org/).
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
 
+### Added (v0.3)
+
+- Optional inbound blocking (`Protection:BlockInbound`, off by default): persistent Block
+  at ALE_AUTH_RECV_ACCEPT (IPv4/IPv6) per protected app plus a persistent loopback-only
+  Permit; reported per app in `--status` (`inboundBlocked`), repaired like the outbound
+  Block, removed when the option is turned off.
+- Soak workflow (`soak.yml`): shipped configuration with a real Mihomo TUN, 30 min idle
+  and 60 min with a fault every minute, for evidence TTL 5 s and 2 s.
+
 ### Changed
 
 - Defaults after the v0.2 comparison experiment: Claude discovery is on

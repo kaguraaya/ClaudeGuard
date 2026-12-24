@@ -47,7 +47,7 @@ public static class ProtectionFiles
             {
                 baseObjectsPresent = status.Enforcement.BaseObjectsPresent,
                 allAppsBlocked = status.Enforcement.AllAppsBlocked,
-                apps = status.Enforcement.Apps.Select(a => new { path = a.ExecutablePath, exists = a.FileExists, ipv4Blocked = a.V4Blocked, ipv6Blocked = a.V6Blocked }).ToList(),
+                apps = status.Enforcement.Apps.Select(a => new { path = a.ExecutablePath, exists = a.FileExists, ipv4Blocked = a.V4Blocked, ipv6Blocked = a.V6Blocked, inboundBlocked = a.InboundBlocked }).ToList(),
                 permits = status.Enforcement.OwnPermits.Count,
                 permitGeneration = status.Enforcement.PermitGeneration,
             },

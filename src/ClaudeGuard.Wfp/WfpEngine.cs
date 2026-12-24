@@ -427,7 +427,7 @@ public sealed unsafe class WfpEngine : IDisposable
                 }
 
                 c->fieldKey = FwpGuids.ConditionIpRemoteAddress;
-                if (layer == WfpLayer.AleAuthConnectV4)
+                if (layer.Family() == AddressFamily.InterNetwork)
                 {
                     c->conditionValue.type = FwpDataType.UInt32;
                     c->conditionValue.value = ToHostOrderV4(remote.Address);
@@ -453,6 +453,13 @@ public sealed unsafe class WfpEngine : IDisposable
                 c->fieldKey = FwpGuids.ConditionIpProtocol;
                 c->conditionValue.type = FwpDataType.UInt8;
                 c->conditionValue.value = protocol.Number;
+                break;
+
+            case FlagsCondition flags:
+                c->fieldKey = FwpGuids.ConditionFlags;
+                c->matchType = FwpMatchType.FlagsAllSet;
+                c->conditionValue.type = FwpDataType.UInt32;
+                c->conditionValue.value = flags.Flags;
                 break;
 
             default:

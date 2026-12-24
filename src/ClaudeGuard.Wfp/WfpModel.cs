@@ -12,6 +12,12 @@ public enum WfpLayer
 
     /// <summary>ALE_AUTH_CONNECT_V6: outbound TCP connect / first UDP send, IPv6.</summary>
     AleAuthConnectV6,
+
+    /// <summary>ALE_AUTH_RECV_ACCEPT_V4: accepting an inbound TCP connection / first UDP packet from a new peer, IPv4.</summary>
+    AleAuthRecvAcceptV4,
+
+    /// <summary>ALE_AUTH_RECV_ACCEPT_V6: the same for IPv6.</summary>
+    AleAuthRecvAcceptV6,
 }
 
 public enum WfpAction
@@ -55,6 +61,12 @@ public abstract record WfpCondition
     public static WfpCondition RemotePort(ushort port) => new RemotePortCondition(port);
 
     public static WfpCondition Protocol(ProtocolType protocol) => new ProtocolCondition((byte)protocol);
+
+    /// <summary>
+    /// The connection is to or from an address of this machine (WFP's IS_LOOPBACK flag:
+    /// 127.0.0.0/8, ::1, and the machine's own addresses).
+    /// </summary>
+    public static WfpCondition IsLoopback() => new FlagsCondition(Native.FwpConstants.ConditionFlagIsLoopback);
 }
 
 public sealed record AppIdCondition(byte[] Value) : WfpCondition;
@@ -68,6 +80,9 @@ public sealed record RemoteAddressCondition(IPAddress Address) : WfpCondition;
 public sealed record RemotePortCondition(ushort Port) : WfpCondition;
 
 public sealed record ProtocolCondition(byte Number) : WfpCondition;
+
+/// <summary>All of these FWP_CONDITION_FLAG_* bits are set.</summary>
+public sealed record FlagsCondition(uint Flags) : WfpCondition;
 
 /// <summary>Everything needed to add one filter.</summary>
 public sealed record WfpFilterSpec(
@@ -104,16 +119,22 @@ internal static class WfpLayerExtensions
     {
         WfpLayer.AleAuthConnectV4 => FwpGuids.LayerAleAuthConnectV4,
         WfpLayer.AleAuthConnectV6 => FwpGuids.LayerAleAuthConnectV6,
+        WfpLayer.AleAuthRecvAcceptV4 => FwpGuids.LayerAleAuthRecvAcceptV4,
+        WfpLayer.AleAuthRecvAcceptV6 => FwpGuids.LayerAleAuthRecvAcceptV6,
         _ => throw new ArgumentOutOfRangeException(nameof(layer)),
     };
 
     public static WfpLayer? FromGuid(Guid guid) =>
         guid == FwpGuids.LayerAleAuthConnectV4 ? WfpLayer.AleAuthConnectV4 :
         guid == FwpGuids.LayerAleAuthConnectV6 ? WfpLayer.AleAuthConnectV6 :
+        guid == FwpGuids.LayerAleAuthRecvAcceptV4 ? WfpLayer.AleAuthRecvAcceptV4 :
+        guid == FwpGuids.LayerAleAuthRecvAcceptV6 ? WfpLayer.AleAuthRecvAcceptV6 :
         null;
 
     public static AddressFamily Family(this WfpLayer layer) =>
-        layer == WfpLayer.AleAuthConnectV4 ? AddressFamily.InterNetwork : AddressFamily.InterNetworkV6;
+        layer is WfpLayer.AleAuthConnectV4 or WfpLayer.AleAuthRecvAcceptV4 ? AddressFamily.InterNetwork : AddressFamily.InterNetworkV6;
+
+    public static bool IsInbound(this WfpLayer layer) => layer is WfpLayer.AleAuthRecvAcceptV4 or WfpLayer.AleAuthRecvAcceptV6;
 }
 
 /// <summary>A network path ClaudeGuard has verified and may let protected apps use.</summary>

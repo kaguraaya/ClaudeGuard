@@ -79,6 +79,15 @@ public class OptionsDefaultsTests
     }
 
     [Fact]
+    public void InboundBlock_IsOffUntilListenersAreInventoried()
+    {
+        Assert.False(new ClaudeGuard.Protection.ProtectionOptions().BlockInbound);
+        var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+        Assert.False(doc.RootElement.GetProperty("Protection").GetProperty("BlockInbound").GetBoolean());
+    }
+
+    [Fact]
     public void ClaudeDiscovery_OnByDefault_IdeExtensionsExcluded()
     {
         var d = new ClaudeGuard.Protection.ProtectionOptions().Discovery;

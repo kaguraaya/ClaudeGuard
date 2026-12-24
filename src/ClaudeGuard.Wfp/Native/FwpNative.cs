@@ -53,6 +53,9 @@ internal static class FwpConstants
     public const uint FilterFlagClearActionRight = 0x00000008;
     public const uint FilterFlagDisabled = 0x00000020;
 
+    /// <summary>FWP_CONDITION_FLAG_IS_LOOPBACK: traffic to an address of this machine.</summary>
+    public const uint ConditionFlagIsLoopback = 0x00000001;
+
     public const uint ProviderFlagPersistent = 0x00000001;
     public const uint SublayerFlagPersistent = 0x00000001;
     public const uint SessionFlagDynamic = 0x00000001;
@@ -78,6 +81,8 @@ internal static class FwpGuids
 {
     public static readonly Guid LayerAleAuthConnectV4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
     public static readonly Guid LayerAleAuthConnectV6 = new("4a72393b-319f-44bc-84c3-ba54dcb3b6b4");
+    public static readonly Guid LayerAleAuthRecvAcceptV4 = new("e1cd9fe7-f4b5-4273-96c0-592e487b8650");
+    public static readonly Guid LayerAleAuthRecvAcceptV6 = new("a3b42c97-9f04-4672-b87e-cee9c483257f");
 
     public static readonly Guid ConditionAleAppId = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
     public static readonly Guid ConditionIpLocalInterface = new("4cd62a49-59c3-4969-b7f3-bda5d32890a4");
@@ -85,6 +90,7 @@ internal static class FwpGuids
     public static readonly Guid ConditionIpRemoteAddress = new("b235ae9a-1d64-49b8-a44c-5ff3d9095045");
     public static readonly Guid ConditionIpRemotePort = new("c35a604d-d22b-4e1a-91b4-68f674ee674b");
     public static readonly Guid ConditionIpProtocol = new("3971ef2b-623e-4f9a-8cb1-6e79b806b9a7");
+    public static readonly Guid ConditionFlags = new("632ce23b-5167-435c-86d7-e903684aa80c");
 }
 
 /// <summary>FWP_E_* and Win32 codes the wrapper handles explicitly.</summary>

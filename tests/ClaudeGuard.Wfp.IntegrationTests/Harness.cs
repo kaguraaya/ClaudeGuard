@@ -102,6 +102,13 @@ internal static class Environment2
         return ProbeResult.Parse(line);
     }
 
+    /// <summary>The port of a probe "listen" result line.</summary>
+    public static int ParsePort(string line)
+    {
+        using var doc = JsonDocument.Parse(line);
+        return doc.RootElement.GetProperty("port").GetInt32();
+    }
+
     public static ProbeResult Tcp(IPEndPoint ep, int timeoutMs = 3000) =>
         RunProbe("tcp", ep.Address.ToString(), ep.Port.ToString(), timeoutMs.ToString());
 

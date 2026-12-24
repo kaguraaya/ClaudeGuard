@@ -101,6 +101,18 @@ upstream. Empty configuration = no path = protected apps stay blocked.
 Not checked (stated in the status notes, never assumed): rule-level DIRECT for Claude's
 domains (rules are not read), Xray's routing, upstream health.
 
+## Inbound blocking (optional, D-026)
+
+With `Protection:BlockInbound`, `WfpEnforcement` adds per protected app, from the static
+session, at `ALE_AUTH_RECV_ACCEPT_V4/V6`: a persistent hard Block (weight 0, AppId) and a
+persistent Permit (weight 10, AppId + `FWP_CONDITION_FLAG_IS_LOOPBACK`). Keys are
+deterministic, like the outbound Block's. `EnsureLocked` adds what is missing or, with
+the option off, removes them; `QueryState` counts an app as fully blocked only if both
+inbound Blocks and both loopback Permits are present (`AppBlockState.InboundBlocked`);
+the loopback Permits are expected policy, not "foreign permits". The filter watcher and
+`QueryFilters` cover all four layers, so a deleted inbound filter is repaired and
+`--uninstall-wfp` removes them.
+
 ## Protected applications and Claude discovery
 
 The protected set is `Protection:ProtectedApps` plus, with `Protection:Discovery:Enabled`

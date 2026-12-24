@@ -1,9 +1,13 @@
 namespace ClaudeGuard.Wfp;
 
-/// <summary>Block state of one protected executable, as BFE reports it.</summary>
-public sealed record AppBlockState(string ExecutablePath, bool FileExists, bool V4Blocked, bool V6Blocked)
+/// <summary>
+/// Block state of one protected executable, as BFE reports it. <see cref="InboundBlocked"/>
+/// is null when inbound blocking is off, otherwise whether both inbound Blocks and both
+/// loopback Permits are in place.
+/// </summary>
+public sealed record AppBlockState(string ExecutablePath, bool FileExists, bool V4Blocked, bool V6Blocked, bool? InboundBlocked = null)
 {
-    public bool FullyBlocked => V4Blocked && V6Blocked;
+    public bool FullyBlocked => V4Blocked && V6Blocked && InboundBlocked != false;
 }
 
 /// <summary>
@@ -43,11 +47,22 @@ public sealed class WfpEnforcement : IDisposable
     private readonly Dictionary<PermitId, Guid[]> _permits = [];
     private long _generation;
     private bool _disposed;
+    private bool _blockInbound;
 
     private WfpEnforcement(WfpPolicyKeys keys, WfpEngine staticEngine)
     {
         _keys = keys;
         _static = staticEngine;
+    }
+
+    /// <summary>
+    /// D-026: also block inbound connections to protected apps, except loopback. Applied
+    /// (added or removed) by the next <see cref="EnsureLocked"/>.
+    /// </summary>
+    public bool BlockInbound
+    {
+        get { lock (_gate) { return _blockInbound; } }
+        set { lock (_gate) { _blockInbound = value; } }
     }
 
     /// <summary>Opens the static session. Requires Administrator or LocalSystem.</summary>
@@ -70,11 +85,13 @@ public sealed class WfpEnforcement : IDisposable
                 if (File.Exists(app))
                 {
                     AppEgressPolicy.EnsureAppBlocked(_static, _keys, app);
+                    AppEgressPolicy.EnsureAppInbound(_static, _keys, app, _blockInbound);
                 }
             }
 
+            var inboundPermits = ExpectedInboundPermits(protectedApps);
             var foreign = AppEgressPolicy.QueryFilters(_static, _keys)
-                .Where(f => f.Action != WfpAction.Block && !IsOwnPermit(f.Key))
+                .Where(f => f.Action != WfpAction.Block && !IsOwnPermit(f.Key) && !inboundPermits.Contains(f.Key))
                 .ToList();
             if (foreign.Count > 0)
             {
@@ -273,6 +290,11 @@ public sealed class WfpEnforcement : IDisposable
 
     private bool IsOwnPermit(Guid key) => _permits.Values.Any(keys => keys.Contains(key));
 
+    private HashSet<Guid> ExpectedInboundPermits(IEnumerable<string> apps) =>
+        _blockInbound
+            ? [.. apps.SelectMany(a => AppEgressPolicy.InboundLayers.Select(l => AppEgressPolicy.InboundLoopbackPermitKey(_keys, a, l)))]
+            : [];
+
     private int OwnPermitCount => _permits.Values.Sum(k => k.Length);
 
     private EnforcementState QueryStateLocked(IReadOnlyCollection<string> protectedApps, IEnumerable<string> notes)
@@ -281,6 +303,7 @@ public sealed class WfpEnforcement : IDisposable
         var filters = AppEgressPolicy.QueryFilters(_static, _keys);
         var byKey = filters.ToDictionary(f => f.Key);
         var expectedBlocks = new HashSet<Guid>();
+        var inboundPermits = ExpectedInboundPermits(protectedApps);
         var apps = new List<AppBlockState>();
 
         foreach (var app in protectedApps)
@@ -302,7 +325,25 @@ public sealed class WfpEnforcement : IDisposable
                 problems.Add($"Not fully blocked: {app} (IPv4 {(v4 ? "ok" : "missing")}, IPv6 {(v6 ? "ok" : "missing")})");
             }
 
-            apps.Add(new AppBlockState(app, exists, v4, v6));
+            bool? inbound = null;
+            if (_blockInbound)
+            {
+                inbound = true;
+                foreach (var layer in AppEgressPolicy.InboundLayers)
+                {
+                    var blockKey = AppEgressPolicy.InboundBlockKey(_keys, app, layer);
+                    var permitKey = AppEgressPolicy.InboundLoopbackPermitKey(_keys, app, layer);
+                    expectedBlocks.Add(blockKey);
+                    inbound &= IsGoodBlock(blockKey, byKey, problems) && IsGoodLoopbackPermit(permitKey, byKey);
+                }
+
+                if (inbound == false)
+                {
+                    problems.Add($"Inbound not fully blocked: {app}");
+                }
+            }
+
+            apps.Add(new AppBlockState(app, exists, v4, v6, inbound));
         }
 
         var ownPermits = filters.Where(f => IsOwnPermit(f.Key)).ToList();
@@ -313,7 +354,7 @@ public sealed class WfpEnforcement : IDisposable
 
         // Blocks for apps no longer registered are kept (fail closed) but reported;
         // permits nobody here added are tampering.
-        var unexpected = filters.Where(f => !expectedBlocks.Contains(f.Key) && !IsOwnPermit(f.Key)).ToList();
+        var unexpected = filters.Where(f => !expectedBlocks.Contains(f.Key) && !IsOwnPermit(f.Key) && !inboundPermits.Contains(f.Key)).ToList();
         foreach (var f in unexpected.Where(f => f.Action != WfpAction.Block))
         {
             problems.Add($"Unexpected permit under our provider: {f.Name} ({f.Key})");
@@ -345,6 +386,11 @@ public sealed class WfpEnforcement : IDisposable
         return direct is { Action: WfpAction.Block, IsPersistent: true, IsDisabled: false }
             && direct.Sublayer == _keys.Sublayer;
     }
+
+    /// <summary>The persistent loopback-only inbound Permit is present in our sublayer.</summary>
+    private bool IsGoodLoopbackPermit(Guid key, Dictionary<Guid, WfpFilterInfo> enumerated) =>
+        enumerated.TryGetValue(key, out var f) && f is { Action: WfpAction.Permit, IsPersistent: true, IsDisabled: false, ConditionCount: 2 }
+            && f.Sublayer == _keys.Sublayer;
 
     private bool BaseObjectsPresent() => _static.ProviderExists(_keys.Provider) && _static.SublayerExists(_keys.Sublayer);
 

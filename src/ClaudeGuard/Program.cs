@@ -250,6 +250,7 @@ static int RunStatus()
     try
     {
         using var enforcement = WfpEnforcement.Open(WfpPolicyKeys.Production);
+        enforcement.BlockInbound = options.BlockInbound;
         var state = enforcement.QueryState(apps);
         var json = JsonSerializer.Serialize(new
         {
@@ -259,7 +260,7 @@ static int RunStatus()
             // Why each app is protected, as the service recorded it at its last change.
             sources = apps.ToDictionary(a => a, a => journal.Sources.GetValueOrDefault(a) ?? (options.ProtectedApps.Select(AppEgressPolicy.NormalizePath).Contains(a, StringComparer.Ordinal) ? "configured" : "unknown"), StringComparer.Ordinal),
             discovery = options.Discovery.Enabled ? "on" : "off (Protection:Discovery:Enabled)",
-            filtersUnderOurProvider = state.OwnPermits.Count + state.UnexpectedFilters.Count + state.Apps.Sum(a => (a.V4Blocked ? 1 : 0) + (a.V6Blocked ? 1 : 0)),
+            filtersUnderOurProvider = state.OwnPermits.Count + state.UnexpectedFilters.Count + state.Apps.Sum(a => (a.V4Blocked ? 1 : 0) + (a.V6Blocked ? 1 : 0) + (a.InboundBlocked == true ? 4 : 0)),
             problems = state.Problems.Where(p => !p.StartsWith("Expected ", StringComparison.Ordinal)).ToList(),
             serviceStatusFile = File.Exists(ProtectionFiles.StatusPath) ? File.ReadAllText(ProtectionFiles.StatusPath) : null,
         }, new JsonSerializerOptions { WriteIndented = true });

@@ -75,6 +75,12 @@ public sealed class ProtectionWorker : BackgroundService
         _logger.LogInformation("WFP backend starting; {Count} protected app(s)", registry.Current.Count);
 
         using var enforcement = WfpEnforcement.Open(_keys);
+        enforcement.BlockInbound = options.BlockInbound;
+        if (options.BlockInbound)
+        {
+            notes.Add("Inbound blocking is on (Protection:BlockInbound): protected apps accept connections from this machine only.");
+        }
+
         enforcementRef = enforcement;
         ForgetRemovedApps(enforcement, [.. registry.Current, .. registry.Lingering]);
 

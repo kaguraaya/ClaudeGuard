@@ -99,6 +99,34 @@ public unsafe class WfpInteropTests
     }
 
     [Fact]
+    public void LoopbackFlag_IsEncodedAsFlagsAllSetUInt32()
+    {
+        var c = EncodeOne(WfpCondition.IsLoopback(), WfpLayer.AleAuthRecvAcceptV6, out var arena);
+        using (arena)
+        {
+            Assert.Equal(new Guid("632ce23b-5167-435c-86d7-e903684aa80c"), c.fieldKey);
+            Assert.Equal(FwpMatchType.FlagsAllSet, c.matchType);
+            Assert.Equal(FwpDataType.UInt32, c.conditionValue.type);
+            Assert.Equal(1UL, c.conditionValue.value);
+        }
+    }
+
+    [Fact]
+    public void InboundLayers_MapToTheirGuidsAndFamilies()
+    {
+        Assert.Equal(new Guid("e1cd9fe7-f4b5-4273-96c0-592e487b8650"), WfpLayer.AleAuthRecvAcceptV4.ToGuid());
+        Assert.Equal(new Guid("a3b42c97-9f04-4672-b87e-cee9c483257f"), WfpLayer.AleAuthRecvAcceptV6.ToGuid());
+        Assert.Equal(WfpLayer.AleAuthRecvAcceptV4, WfpLayerExtensions.FromGuid(WfpLayer.AleAuthRecvAcceptV4.ToGuid()));
+        Assert.Equal(System.Net.Sockets.AddressFamily.InterNetwork, WfpLayer.AleAuthRecvAcceptV4.Family());
+        Assert.Equal(System.Net.Sockets.AddressFamily.InterNetworkV6, WfpLayer.AleAuthRecvAcceptV6.Family());
+        var v4 = EncodeOne(WfpCondition.RemoteAddress(IPAddress.Loopback), WfpLayer.AleAuthRecvAcceptV4, out var arena);
+        using (arena)
+        {
+            Assert.Equal(FwpDataType.UInt32, v4.conditionValue.type);
+        }
+    }
+
+    [Fact]
     public void InterfaceLuid_IsEncodedAsPointerToUInt64()
     {
         var c = EncodeOne(WfpCondition.LocalInterface(0x0006_0000_0100_0000UL), WfpLayer.AleAuthConnectV4, out var arena);
@@ -206,6 +234,46 @@ public class AppEgressPolicySpecTests
             Assert.Equal(AppId, app.Value);
             Assert.Equal(AppEgressPolicy.BlockFilterKey(_keys, "/opt/claude.exe", s.Layer), s.Key);
         });
+    }
+
+    [Fact]
+    public void InboundSpecs_HardBlockAndPersistentLoopbackPermitPerFamily()
+    {
+        var specs = AppEgressPolicy.InboundSpecs(_keys, "/opt/claude.exe", AppId);
+        Assert.Equal(4, specs.Count);
+        Assert.All(specs, s => Assert.True(s.Layer.IsInbound()));
+        foreach (var layer in new[] { WfpLayer.AleAuthRecvAcceptV4, WfpLayer.AleAuthRecvAcceptV6 })
+        {
+            var block = Assert.Single(specs, s => s.Layer == layer && s.Action == WfpAction.Block);
+            Assert.Equal(WfpFilterOptions.Persistent | WfpFilterOptions.ClearActionRight, block.Options);
+            Assert.Equal(AppEgressPolicy.BlockWeight, block.Weight);
+            Assert.IsType<AppIdCondition>(Assert.Single(block.Conditions));
+            Assert.Equal(AppEgressPolicy.InboundBlockKey(_keys, "/opt/claude.exe", layer), block.Key);
+
+            var permit = Assert.Single(specs, s => s.Layer == layer && s.Action == WfpAction.Permit);
+            Assert.Equal(WfpFilterOptions.Persistent, permit.Options);
+            Assert.True(permit.Weight > block.Weight);
+            Assert.Contains(permit.Conditions, c => c is FlagsCondition { Flags: 1 });
+            Assert.Contains(permit.Conditions, c => c is AppIdCondition);
+            Assert.Equal(AppEgressPolicy.InboundLoopbackPermitKey(_keys, "/opt/claude.exe", layer), permit.Key);
+        }
+    }
+
+    [Fact]
+    public void InboundKeys_AreStableAndDistinctFromOutbound()
+    {
+        var a = AppEgressPolicy.InboundBlockKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthRecvAcceptV4);
+        Assert.Equal(a, AppEgressPolicy.InboundBlockKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthRecvAcceptV4));
+        var all = new[]
+        {
+            a,
+            AppEgressPolicy.InboundBlockKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthRecvAcceptV6),
+            AppEgressPolicy.InboundLoopbackPermitKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthRecvAcceptV4),
+            AppEgressPolicy.InboundLoopbackPermitKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthRecvAcceptV6),
+            AppEgressPolicy.BlockFilterKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthConnectV4),
+            AppEgressPolicy.BlockFilterKey(_keys, "/opt/claude.exe", WfpLayer.AleAuthConnectV6),
+        };
+        Assert.Equal(all.Length, all.Distinct().Count());
     }
 
     [Fact]
