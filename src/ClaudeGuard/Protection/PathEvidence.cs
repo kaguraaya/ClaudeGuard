@@ -121,7 +121,11 @@ public sealed class ConfiguredPathVerifier : IPathVerifier
             : new PathEvidence(paths, string.Join("|", fingerprint), "configured (lab)", notes) { Owners = owners.Distinct().ToList() });
     }
 
-    internal static IEnumerable<(string Alias, bool Up, uint IfIndex)> SystemInterfaces()
+    internal static IEnumerable<(string Alias, bool Up, uint IfIndex)> SystemInterfaces() =>
+        ClaudeGuard.Wfp.Loopback.SystemTables.ReadAdapters() ?? FrameworkInterfaces();
+
+    /// <summary>The framework's view (fallback; ~10 ms of CPU per call because of GetIPProperties).</summary>
+    internal static IEnumerable<(string Alias, bool Up, uint IfIndex)> FrameworkInterfaces()
     {
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
         {

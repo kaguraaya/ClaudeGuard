@@ -117,26 +117,68 @@ public sealed record SystemSnapshot(IReadOnlyList<CoreProcess> Processes, IReadO
     public static SystemSnapshot Take()
     {
         var processes = new List<CoreProcess>();
-        foreach (var p in Process.GetProcesses())
+        var found = ClaudeGuard.Wfp.Loopback.SystemTables.FindProcesses(name => InterestingLookup.Contains(name));
+        if (found is null)
         {
-            using (p)
+            // Snapshot API failed (or not Windows): the framework's enumeration, same facts.
+            found = [];
+            foreach (var p in Process.GetProcesses())
             {
-                if (!InterestingNames.Contains(p.ProcessName))
+                using (p)
                 {
-                    continue;
+                    if (InterestingNames.Contains(p.ProcessName))
+                    {
+                        found.Add((p.Id, p.ProcessName));
+                    }
                 }
-
-                string? path = null, version = null;
-                DateTime? start = null;
-                try { path = p.MainModule?.FileName; } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-                try { start = p.StartTime.ToUniversalTime(); } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-                try { version = path is null ? null : FileVersionInfo.GetVersionInfo(path).ProductVersion; } catch (FileNotFoundException) { }
-                processes.Add(new CoreProcess(p.ProcessName, p.Id, start, path, version));
             }
         }
 
-        var adapters = ClaudeGuard.Protection.ConfiguredPathVerifier.SystemInterfaces()
+        var seen = new HashSet<(int, DateTime?)>();
+        foreach (var (pid, name) in found)
+        {
+            var (path, start) = ClaudeGuard.Wfp.Loopback.ListenerTable.ProcessImage(pid);
+            seen.Add((pid, start));
+            processes.Add(new CoreProcess(name, pid, start, path, path is null ? null : Version(pid, start, path)));
+        }
+
+        lock (Versions)
+        {
+            // Forget processes that are gone (the cache holds only the few running cores).
+            foreach (var key in Versions.Keys.Where(k => !seen.Contains(k)).ToList())
+            {
+                Versions.Remove(key);
+            }
+        }
+
+        var adapters = (ClaudeGuard.Protection.ConfiguredPathVerifier.SystemInterfaces())
             .Select(i => new NetworkAdapterFact(i.Alias, i.Up, i.IfIndex)).ToList();
         return new SystemSnapshot(processes, adapters, DateTime.UtcNow);
+    }
+
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> InterestingLookup =
+        ((HashSet<string>)InterestingNames).GetAlternateLookup<ReadOnlySpan<char>>();
+
+    /// <summary>File version per running core (pid + start time): read once, not every few seconds.</summary>
+    private static readonly Dictionary<(int, DateTime?), string?> Versions = [];
+
+    private static string? Version(int pid, DateTime? start, string path)
+    {
+        lock (Versions)
+        {
+            if (Versions.TryGetValue((pid, start), out var cached))
+            {
+                return cached;
+            }
+        }
+
+        string? version = null;
+        try { version = FileVersionInfo.GetVersionInfo(path).ProductVersion; } catch (FileNotFoundException) { }
+        lock (Versions)
+        {
+            Versions[(pid, start)] = version;
+        }
+
+        return version;
     }
 }
