@@ -17,5 +17,12 @@ public enum TrayState
     LockdownActive,
 
     /// <summary>Service running, VPN healthy - normal operation.</summary>
-    Protected
+    Protected,
+
+    /// <summary>
+    /// The service reports that its block could not be established or verified, or its
+    /// answer could not be understood, or the control pipe is not served by the service.
+    /// Never shown as protected.
+    /// </summary>
+    Fault
 }

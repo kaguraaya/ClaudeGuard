@@ -330,6 +330,25 @@ ARCHITECTURE.md / SECURITY.md
 
 ## Tray app
 
+**v0.3 status and rule-check switch.**
+
+- **Live status.** The tray reads the status from the service's control pipe every 5 s,
+  after checking that the pipe is served by the service.
+- **A fifth icon state, Fault (magenta).** It is shown when the service cannot establish
+  or verify its block, when its answer cannot be understood, or when the pipe is served by
+  something other than the service. A state the tray does not recognise is never shown as
+  Protected.
+- **Fallback.** The tray falls back to `status.json` only when no control pipe answers
+  (an older service). In that case the menu shows "(not live)" and the rule-check menu is
+  disabled.
+- **New menu items:** the current state, **Check now**, and **Rule check (optional)**
+  with Off / Warn / Block and "Lift a rule-check block now". Warn and Block first show the
+  same risk notice as the CLI and need your Yes. Every change then goes through the
+  elevated CLI, so Windows asks for administrator approval.
+- **Inherited windows.** The windows inherited from the upstream kill switch (VPN
+  adapter, configuration, policy, backups, diagnostics) are grouped under **Inherited
+  tools**. Most of their settings do not affect the WFP backend.
+
 `ClaudeGuard.Tray.exe` is a management console, not a second copy of the
 protection logic - it contains no VPN detection, DNS/firewall/IPv6 lockdown, or
 process-termination code of its own. Everything it does is one of three things:

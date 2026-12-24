@@ -74,8 +74,9 @@ public partial class App : System.Windows.Application
             _notifyIcon.DoubleClick += (_, _) => SafeInvoke("DoubleClick(OpenStatus)", OpenStatusWindow);
             _notifyIcon.BalloonTipClicked += (_, _) => SafeInvoke("BalloonTipClicked(OpenStatus)", OpenStatusWindow);
 
-            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _statusTimer.Tick += (_, _) => SafeInvoke("StatusTimer.Tick", RefreshStatus);
+            // Every 5 s: one control-pipe request (the service builds the status only when asked).
+            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _statusTimer.Tick += (_, _) => RefreshStatus();
             _statusTimer.Start();
 
             RefreshStatus();
@@ -189,6 +190,34 @@ public partial class App : System.Windows.Application
     {
         var menu = new ContextMenuStrip();
 
+        // v0.3: status and the optional rule check, through the service's control pipe.
+        var stateLine = new ToolStripMenuItem("Status: ...") { Enabled = false };
+        menu.Items.Add(stateLine);
+        menu.Items.Add("Check now", null, async (_, _) => await SafeInvokeAsync("Check now", DoCheckNowAsync));
+        var ruleCheck = new ToolStripMenuItem("Rule check (optional)");
+        var ruleItems = new Dictionary<string, ToolStripMenuItem>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Off"] = new ToolStripMenuItem("Off (default)", null, async (_, _) => await SafeInvokeAsync("Rule check off", () => SetRuleCheckAsync("off"))),
+            ["Warn"] = new ToolStripMenuItem("Warn: report DIRECT connections", null, async (_, _) => await SafeInvokeAsync("Rule check warn", () => SetRuleCheckAsync("warn"))),
+            ["Block"] = new ToolStripMenuItem("Block: no permit while Claude goes DIRECT", null, async (_, _) => await SafeInvokeAsync("Rule check block", () => SetRuleCheckAsync("block"))),
+        };
+        ruleCheck.DropDownItems.AddRange([.. ruleItems.Values]);
+        ruleCheck.DropDownItems.Add(new ToolStripSeparator());
+        ruleCheck.DropDownItems.Add("Lift a rule-check block now", null, async (_, _) => await SafeInvokeAsync("Rule check retry", () => SetRuleCheckAsync("retry")));
+        menu.Items.Add(ruleCheck);
+        menu.Opening += (_, _) =>
+        {
+            var p = _lastPolled;
+            stateLine.Text = p is null ? "Status: unknown" : $"Status: {TrayIconFactory.Tooltip(p.State).Split('\n').Last().Replace("Status: ", "")}{(p.Live ? "" : " (not live)")}";
+            foreach (var (mode, item) in ruleItems)
+            {
+                item.Checked = string.Equals(p?.RuleCheck ?? "Off", mode, StringComparison.OrdinalIgnoreCase);
+            }
+
+            ruleCheck.Enabled = p?.Live == true;
+        };
+        menu.Items.Add(new ToolStripSeparator());
+
         menu.Items.Add("Open Status", null, (_, _) => SafeInvoke("Open Status", OpenStatusWindow));
         menu.Items.Add("Open Service Logs", null, (_, _) => SafeInvoke("Open Service Logs", OpenServiceLogs));
         menu.Items.Add("Open Tray Logs", null, (_, _) => SafeInvoke("Open Tray Logs", OpenTrayLogs));
@@ -200,11 +229,15 @@ public partial class App : System.Windows.Application
         menu.Items.Add("Close Claude && Disable Protection", null, async (_, _) => await SafeInvokeAsync("Close Claude & Disable Protection", DoDisableProtectionAsync));
         menu.Items.Add("Enable Protection && Launch Claude", null, async (_, _) => await SafeInvokeAsync("Enable Protection & Launch Claude", DoEnableProtectionAsync));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Select VPN Adapter...", null, (_, _) => SafeInvoke("Select VPN Adapter", () => OpenWindow("AdapterSelectorWindow", () => new AdapterSelectorWindow())));
-        menu.Items.Add("Run Diagnostics", null, (_, _) => SafeInvoke("Run Diagnostics", () => OpenWindow("DiagnosticsWindow", () => new DiagnosticsWindow())));
-        menu.Items.Add("Open Configuration", null, (_, _) => SafeInvoke("Open Configuration", () => OpenWindow("ConfigWindow", () => new ConfigWindow())));
-        menu.Items.Add("Claude Security Policy...", null, (_, _) => SafeInvoke("Claude Security Policy", () => OpenWindow("PolicyWindow", () => new PolicyWindow())));
-        menu.Items.Add("Backups...", null, (_, _) => SafeInvoke("Backups", () => OpenWindow("BackupsWindow", () => new BackupsWindow())));
+        // Inherited windows (v0.1 legacy backend): kept, grouped; most settings there do not
+        // affect the WFP backend. Removing them is a separate decision.
+        var inherited = new ToolStripMenuItem("Inherited tools");
+        inherited.DropDownItems.Add("Select VPN Adapter...", null, (_, _) => SafeInvoke("Select VPN Adapter", () => OpenWindow("AdapterSelectorWindow", () => new AdapterSelectorWindow())));
+        inherited.DropDownItems.Add("Run Diagnostics", null, (_, _) => SafeInvoke("Run Diagnostics", () => OpenWindow("DiagnosticsWindow", () => new DiagnosticsWindow())));
+        inherited.DropDownItems.Add("Open Configuration", null, (_, _) => SafeInvoke("Open Configuration", () => OpenWindow("ConfigWindow", () => new ConfigWindow())));
+        inherited.DropDownItems.Add("Claude Security Policy...", null, (_, _) => SafeInvoke("Claude Security Policy", () => OpenWindow("PolicyWindow", () => new PolicyWindow())));
+        inherited.DropDownItems.Add("Backups...", null, (_, _) => SafeInvoke("Backups", () => OpenWindow("BackupsWindow", () => new BackupsWindow())));
+        menu.Items.Add(inherited);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Emergency Restore", null, async (_, _) => await SafeInvokeAsync("Emergency Restore", DoEmergencyRestoreAsync));
         menu.Items.Add("Panic Reset", null, async (_, _) => await SafeInvokeAsync("Panic Reset", DoPanicResetAsync));
@@ -215,9 +248,99 @@ public partial class App : System.Windows.Application
         return menu;
     }
 
+    private PolledStatus? _lastPolled;
+    private bool _refreshing;
+
+    /// <summary>Starts a refresh unless one is running (the pipe request is asynchronous; the UI never waits on it).</summary>
     private void RefreshStatus()
     {
-        var polled = StatusPoller.Poll();
+        if (_refreshing)
+        {
+            return;
+        }
+
+        _refreshing = true;
+        _ = RefreshStatusAsync();
+    }
+
+    private async Task RefreshStatusAsync()
+    {
+        try
+        {
+            var polled = await StatusPoller.PollAsync();
+            _lastPolled = polled;
+            Apply(polled);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Status refresh failed");
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+    }
+
+    private async Task DoCheckNowAsync()
+    {
+        try
+        {
+            var response = await Control.ControlClient.SendAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = Control.ControlProtocol.Recheck });
+            Log.Information("Check now: {Response}", response.ToJsonString());
+        }
+        catch (Control.ControlException ex)
+        {
+            ShowBalloon("Check now", $"Not available: {ex.Message}", ToolTipIcon.Warning);
+            return;
+        }
+
+        await Task.Delay(1500);
+        RefreshStatus();
+    }
+
+    /// <summary>
+    /// Changes the optional rule check through the elevated CLI (UAC). Turning it on shows
+    /// the same risk notice as the CLI first; nothing changes unless the user agrees and
+    /// Windows grants elevation.
+    /// </summary>
+    private async Task SetRuleCheckAsync(string verb)
+    {
+        if (verb is "warn" or "block")
+        {
+            var answer = System.Windows.MessageBox.Show(
+                ClaudeGuard.Protection.RuleCheckCli.RiskNotice + "\n\n开启 " + verb + " 模式？需要管理员确认。\nTurn on " + verb + "? Administrator approval follows.",
+                "ClaudeGuard - Rule check",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes)
+            {
+                Log.Information("Rule check {Verb}: the user declined after reading the risk notice", verb);
+                return;
+            }
+        }
+
+        var result = await GuardianCliInvoker.RunElevatedAsync($"--rule-check {verb} --yes", TimeSpan.FromSeconds(60));
+        if (!result.Launched)
+        {
+            ShowBalloon("Rule check", "Not changed (administrator approval was not given).", ToolTipIcon.Info);
+            return;
+        }
+
+        ShowBalloon("Rule check", result.ExitCode == 0
+            ? (verb == "retry" ? "Block lifted for the next check." : $"Rule check set to {verb}.")
+            : $"Not changed (exit code {result.ExitCode}).", result.ExitCode == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        await Task.Delay(1500);
+        RefreshStatus();
+    }
+
+    private void ShowBalloon(string title, string text, ToolTipIcon icon)
+    {
+        _notifyIcon?.ShowBalloonTip(5000, $"ClaudeGuard - {title}", text, icon);
+    }
+
+    private void Apply(PolledStatus polled)
+    {
 
         if (!_operationInProgress &&
             _lastServiceStatus == ServiceControllerStatus.Running &&
@@ -246,9 +369,11 @@ public partial class App : System.Windows.Application
             _lastState = polled.State;
         }
 
-        var extra = polled.Snapshot is not null
-            ? $"VPN: {(polled.Snapshot.VpnHealthy ? "Healthy" : "Unhealthy")} | Claude: {(polled.Snapshot.ClaudeRunning ? "Running" : "Not running")}"
-            : null;
+        var extra = polled.Live
+            ? polled.Reason
+            : polled.Snapshot is not null
+                ? $"VPN: {(polled.Snapshot.VpnHealthy ? "Healthy" : "Unhealthy")} | Claude: {(polled.Snapshot.ClaudeRunning ? "Running" : "Not running")}"
+                : polled.Reason;
 
         if (_notifyIcon is not null)
         {

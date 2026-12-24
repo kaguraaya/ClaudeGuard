@@ -42,6 +42,11 @@ at 0.1.0; entries below this one are the upstream project's history.
   always listening), the client checks that the server is the service by its SCM process
   ID, and requests are bounded and audited. CI covers a standard user, a squatter, an
   untrusted server, oversized requests and the real service.
+- Tray: status from the authenticated control pipe (every 5 s; `status.json` only when no
+  pipe answers, never when the pipe is not served by the service), a Fault state (unknown
+  states are never shown as protected), Check now, and a Rule check switch that shows the
+  same risk notice and changes the setting through the UAC-elevated CLI; inherited
+  windows grouped under "Inherited tools".
 - Soak workflow (`soak.yml`): shipped configuration with a real Mihomo TUN, 30 min idle
   and 60 min with a fault every minute, for evidence TTL 5 s and 2 s.
 

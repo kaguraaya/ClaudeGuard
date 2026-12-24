@@ -34,7 +34,8 @@ public sealed class ControlHandler(
     Action<RuleCheckMode> setRuleCheck,
     Action requestRetry,
     Func<DateTime> utcNow,
-    Action<string> audit)
+    Action<string> audit,
+    Func<RuleCheckMode>? ruleCheckMode = null)
 {
     /// <summary>An early re-check is honoured at most this often (a local user cannot keep the service busy).</summary>
     public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
@@ -68,7 +69,11 @@ public sealed class ControlHandler(
         switch (op)
         {
             case ControlProtocol.Status:
-                return Ok(new JsonObject { ["status"] = JsonSerializer.SerializeToNode(status()) });
+                return Ok(new JsonObject
+                {
+                    ["status"] = JsonSerializer.SerializeToNode(status()),
+                    ["ruleCheck"] = ruleCheckMode?.Invoke().ToString(),
+                });
 
             case ControlProtocol.Recheck:
                 return Ok(new JsonObject { ["started"] = TryRecheck(force: false) });

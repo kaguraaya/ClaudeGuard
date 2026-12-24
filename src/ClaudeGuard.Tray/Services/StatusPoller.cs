@@ -6,7 +6,8 @@ using Serilog;
 
 namespace ClaudeGuard.Tray.Services;
 
-public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, ServiceControllerStatus? ServiceStatus);
+/// <param name="Live">True when the state came from the service's control pipe (authenticated), false for the status file.</param>
+public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, ServiceControllerStatus? ServiceStatus, string? RuleCheck = null, string? Reason = null, bool Live = false);
 
 /// <summary>
 /// Computes the Tray's displayed state purely from what the service already reports
@@ -16,6 +17,50 @@ public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, Ser
 public static class StatusPoller
 {
     private static readonly TimeSpan StaleThreshold = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Asks the running service over its control pipe, which the client only uses after
+    /// checking that the pipe is served by the service itself. Falls back to the status
+    /// file only when no pipe answers (a service without one); a pipe served by anything
+    /// else shows a fault and is never replaced by the file.
+    /// </summary>
+    public static async Task<PolledStatus> PollAsync()
+    {
+        ServiceControllerStatus? serviceStatus;
+        try
+        {
+            serviceStatus = ServiceControlHelper.GetStatus();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Poll: ServiceControlHelper.GetStatus() threw unexpectedly");
+            return new PolledStatus(TrayState.ServiceUnavailable, null, null);
+        }
+
+        if (serviceStatus != ServiceControllerStatus.Running)
+        {
+            return new PolledStatus(TrayState.ServiceUnavailable, null, serviceStatus);
+        }
+
+        try
+        {
+            var response = await Control.ControlClient.SendAsync(
+                new System.Text.Json.Nodes.JsonObject { ["op"] = Control.ControlProtocol.Status },
+                timeout: TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            var view = ControlStatusMapper.Map(response);
+            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: true);
+        }
+        catch (Control.ControlException ex) when (ex.Kind == Control.ControlFailure.Unreachable)
+        {
+            Log.Debug("Poll: control pipe not answering ({Message}); reading the status file", ex.Message);
+            return Poll() with { Reason = "status file (no control pipe)" };
+        }
+        catch (Control.ControlException ex)
+        {
+            Log.Warning("Poll: control pipe not usable: {Message}", ex.Message);
+            return new PolledStatus(TrayState.Fault, null, serviceStatus, null, ex.Message);
+        }
+    }
 
     public static PolledStatus Poll()
     {

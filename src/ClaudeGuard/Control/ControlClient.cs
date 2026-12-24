@@ -6,8 +6,24 @@ using System.Text.Json.Nodes;
 
 namespace ClaudeGuard.Control;
 
+/// <summary>Why the control channel could not be used.</summary>
+public enum ControlFailure
+{
+    /// <summary>Nothing answered: service stopped, or a version / configuration without the pipe.</summary>
+    Unreachable,
+
+    /// <summary>Something answered that is not the ClaudeGuard service: never trust it, never fall back.</summary>
+    Untrusted,
+
+    /// <summary>The exchange itself failed (broken pipe, bad response, timeout after connecting).</summary>
+    Failed,
+}
+
 /// <summary>The control channel could not be used (service not running, not reachable, or not genuine).</summary>
-public sealed class ControlException(string message) : Exception(message);
+public sealed class ControlException(string message, ControlFailure kind = ControlFailure.Failed) : Exception(message)
+{
+    public ControlFailure Kind { get; } = kind;
+}
 
 /// <summary>
 /// The tray / CLI end of the control pipe. Before sending anything it checks that the
@@ -36,12 +52,12 @@ public static class ControlClient
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ControlException("the ClaudeGuard service did not answer (not running, or too old to have the control pipe)");
+            throw new ControlException("the ClaudeGuard service did not answer (not running, or too old to have the control pipe)", ControlFailure.Unreachable);
         }
 
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var serverPid))
         {
-            throw new ControlException("cannot tell which process serves the control pipe");
+            throw new ControlException("cannot tell which process serves the control pipe", ControlFailure.Untrusted);
         }
 
         var expected = (expectedServerPid ?? ServiceProcessId)();
@@ -49,7 +65,7 @@ public static class ControlClient
         {
             throw new ControlException(expected is null
                 ? $"the ClaudeGuard service is not running, yet process {serverPid} serves its control pipe: not trusted"
-                : $"the control pipe is served by process {serverPid}, not by the ClaudeGuard service (pid {expected}): not trusted");
+                : $"the control pipe is served by process {serverPid}, not by the ClaudeGuard service (pid {expected}): not trusted", ControlFailure.Untrusted);
         }
 
         try

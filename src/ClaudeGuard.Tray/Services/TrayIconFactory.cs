@@ -20,6 +20,7 @@ public static class TrayIconFactory
             TrayState.Protected => Color.FromArgb(255, 46, 160, 67),        // green
             TrayState.Connecting => Color.FromArgb(255, 227, 179, 27),      // yellow
             TrayState.LockdownActive => Color.FromArgb(255, 218, 54, 51),   // red
+            TrayState.Fault => Color.FromArgb(255, 163, 21, 139),           // magenta: not verified
             TrayState.ServiceUnavailable => Color.FromArgb(255, 110, 118, 129), // gray
             _ => Color.Gray
         };
@@ -66,6 +67,7 @@ public static class TrayIconFactory
             TrayState.Protected => "Protected",
             TrayState.Connecting => "Connecting",
             TrayState.LockdownActive => "Lockdown active",
+            TrayState.Fault => "Fault: protection not verified",
             TrayState.ServiceUnavailable => "Service unavailable",
             _ => "Unknown"
         };

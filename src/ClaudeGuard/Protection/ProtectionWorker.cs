@@ -268,7 +268,8 @@ public sealed class ProtectionWorker : BackgroundService
             setRuleCheck: mode => UserSettings.Set(UserSettings.RuleCheckKey, mode.ToString(), DateTime.UtcNow),
             requestRetry: ClaudeGuard.Adapters.RuleCheckRetry.Request,
             utcNow: () => DateTime.UtcNow,
-            audit: m => _logger.LogWarning("Control: {Change}", m));
+            audit: m => _logger.LogWarning("Control: {Change}", m),
+            ruleCheckMode: () => ClaudeGuard.Adapters.RuleCheckModes.Parse(UserSettings.RuleCheck(out _) ?? _options.CurrentValue.Path.RuleCheck));
         var server = ClaudeGuard.Control.ControlServer.TryStart(handler, m => _logger.LogWarning("{Message}", m), out var problem);
         if (server is null)
         {
