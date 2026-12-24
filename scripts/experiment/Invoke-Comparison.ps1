@@ -218,7 +218,7 @@ function Stop-Pktmon([string]$etl) {
         # one connection = one (source port, initial sequence number); retransmits repeat both.
         $syn = @{}
         $sample = [System.Collections.Generic.List[string]]::new()
-        foreach ($m in (Select-String -Path $txt -Pattern '(\d{1,3}(?:\.\d{1,3}){3})\.(\d+) > 192\.0\.2\.10\.(443|https): Flags \[S\], seq (\d+)')) {
+        foreach ($m in (Select-String -Path $txt -Pattern '(\d{1,3}(?:\.\d{1,3}){3})\.(\d+) > 192\.0\.2\.10\.(443|https): Flags \[S[EW]*\], seq (\d+)')) {
             $g = $m.Matches[0].Groups
             if ($g[1].Value -eq $Nic.Ip) { $syn["$($g[2].Value)/$($g[4].Value)"] = 1 }
             if ($sample.Count -lt 5) { $sample.Add($m.Line.Replace($Nic.Ip, "NIC")) }
