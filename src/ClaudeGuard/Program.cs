@@ -33,6 +33,20 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
     return 0;
 }
 
+if (args.Contains("--rule-check", StringComparer.OrdinalIgnoreCase))
+{
+    // Optional rule-level DIRECT check: shows the trade-offs and asks before turning it on.
+    return ClaudeGuard.Protection.RuleCheckCli.Run(args, Console.In, Console.Out, () => DateTime.UtcNow);
+}
+
+if (args.Contains("--check-rules", StringComparer.OrdinalIgnoreCase))
+{
+    // Read-only, one shot: run the rule check now against one controller the caller names
+    // (--core-pid <pid> for its verge-mihomo pipe, or --loopback <pid>:<port>), for the
+    // executables given with --app. Same code path as the service; changes nothing.
+    return await ClaudeGuard.Adapters.RuleCheckProbeCli.RunAsync(args, Console.Out);
+}
+
 if (args.Contains("--discover-claude", StringComparer.OrdinalIgnoreCase))
 {
     // Read-only: which Claude Desktop / Claude Code executables the service would protect

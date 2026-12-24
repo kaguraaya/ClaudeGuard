@@ -98,9 +98,13 @@ public static class ClashVergeRevClassifier
             {
                 unknowns.Add(controller.Mode is null ? "mode not reported" : $"mode '{controller.Mode}': where the global selection ends could not be followed");
             }
+            else if (controller?.RoutesThroughProxy == true && controller.Rules is { } rules)
+            {
+                facts.Add(rules.Describe());
+            }
             else if (controller?.RoutesThroughProxy == true && controller.GlobalSelection == SelectionOutcome.NotApplicable)
             {
-                unknowns.Add("rule mode: whether a rule sends Claude's domains DIRECT is not checked (rules are not read)");
+                unknowns.Add("rule mode: whether a rule sends Claude's connections DIRECT is not checked (Protection:Path:RuleCheck is Off)");
             }
         }
 
@@ -135,7 +139,8 @@ public static class ProxyObserver
         SystemSnapshot snapshot,
         IControllerProbe probe,
         Func<string, (V2rayNSettings? Settings, string? Problem)> readV2rayNSettings,
-        CancellationToken ct)
+        CancellationToken ct,
+        RuleCheckRequest? rules = null)
     {
         var result = new List<ProxyObservation>();
 
@@ -144,7 +149,7 @@ public static class ProxyObserver
         string? clashProblem = null;
         if (mihomo.Count > 0)
         {
-            (clash, clashProblem) = await probe.QueryMihomoPipeAsync(mihomo, ct).ConfigureAwait(false);
+            (clash, clashProblem) = await probe.QueryMihomoPipeAsync(mihomo, ct, rules).ConfigureAwait(false);
         }
 
         if (ClashVergeRevClassifier.Classify(snapshot, null, clash, clashProblem) is { } c)
@@ -167,7 +172,7 @@ public static class ProxyObserver
             }
             else
             {
-                (singBox, singBoxProblem) = await probe.QueryLoopbackApiAsync(singBoxCore.Pid, V2rayNClassifier.ControllerPort(settings), ct).ConfigureAwait(false);
+                (singBox, singBoxProblem) = await probe.QueryLoopbackApiAsync(singBoxCore.Pid, V2rayNClassifier.ControllerPort(settings), ct, rules).ConfigureAwait(false);
             }
         }
 

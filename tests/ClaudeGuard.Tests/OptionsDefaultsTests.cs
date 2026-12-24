@@ -79,6 +79,14 @@ public class OptionsDefaultsTests
     }
 
     [Fact]
+    public void RuleCheck_IsOffInTheShippedConfiguration()
+    {
+        var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+        Assert.Equal("Off", doc.RootElement.GetProperty("Protection").GetProperty("Path").GetProperty("RuleCheck").GetString());
+    }
+
+    [Fact]
     public void InboundBlock_IsOffUntilListenersAreInventoried()
     {
         Assert.False(new ClaudeGuard.Protection.ProtectionOptions().BlockInbound);

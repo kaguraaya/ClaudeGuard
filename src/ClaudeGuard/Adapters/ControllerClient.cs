@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Pipes;
 using System.Net;
 using System.Net.Sockets;
@@ -39,6 +40,9 @@ public sealed record ControllerFact(
     IReadOnlyList<ushort> ProxyPorts,
     SelectionOutcome GlobalSelection)
 {
+    /// <summary>The optional rule-level check (null when it is off or the core does not proxy at all).</summary>
+    public RuleCheckFact? Rules { get; init; }
+
     /// <summary>True when the core forwards through its rules or proxies; false for mode "direct" or a global selection of DIRECT; null if unknown.</summary>
     public bool? RoutesThroughProxy => Mode is null ? null
         : Mode.Equals("direct", StringComparison.OrdinalIgnoreCase) ? false
@@ -155,10 +159,10 @@ public static class ClashApiJson
 public interface IControllerProbe
 {
     /// <summary>Mihomo over its named pipe (no secret involved), accepted only if the pipe's server process is one of <paramref name="corePids"/>.</summary>
-    Task<(ControllerFact? Fact, string? Problem)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct);
+    Task<(ControllerFact? Fact, string? Problem)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null);
 
     /// <summary>A Clash API on one loopback port, accepted only while the port is owned by <paramref name="corePid"/>.</summary>
-    Task<(ControllerFact? Fact, string? Problem)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct);
+    Task<(ControllerFact? Fact, string? Problem)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct, RuleCheckRequest? rules = null);
 }
 
 /// <summary>
@@ -188,7 +192,7 @@ public sealed class ControllerProbe : IControllerProbe
         _pipeServerPid = pipeServerPid ?? (h => GetNamedPipeServerProcessId(h, out var pid) ? (int)pid : null);
     }
 
-    public async Task<(ControllerFact? Fact, string? Problem)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct)
+    public async Task<(ControllerFact? Fact, string? Problem)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null)
     {
         List<string> names;
         try
@@ -231,7 +235,7 @@ public sealed class ControllerProbe : IControllerProbe
                 }
             });
 
-            var (fact, problem) = await QueryAsync(http, "mihomo-pipe", name, () => serverPid, ct).ConfigureAwait(false);
+            var (fact, problem) = await QueryAsync(http, "mihomo-pipe", name, () => serverPid, rules, ct).ConfigureAwait(false);
             if (fact is not null)
             {
                 return (fact, null);
@@ -243,7 +247,7 @@ public sealed class ControllerProbe : IControllerProbe
         return (null, string.Join("; ", problems));
     }
 
-    public async Task<(ControllerFact? Fact, string? Problem)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct)
+    public async Task<(ControllerFact? Fact, string? Problem)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct, RuleCheckRequest? rules = null)
     {
         if (!OwnedOnlyBy(port, corePid, out var why))
         {
@@ -271,7 +275,7 @@ public sealed class ControllerProbe : IControllerProbe
             }
         });
 
-        return await QueryAsync(http, "clash-api-loopback", $"127.0.0.1:{port}", () => corePid, ct).ConfigureAwait(false);
+        return await QueryAsync(http, "clash-api-loopback", $"127.0.0.1:{port}", () => corePid, rules, ct).ConfigureAwait(false);
     }
 
     private bool OwnedOnlyBy(ushort port, int pid, out string? why)
@@ -283,7 +287,7 @@ public sealed class ControllerProbe : IControllerProbe
         return why is null;
     }
 
-    private static async Task<(ControllerFact?, string?)> QueryAsync(HttpClient http, string kind, string endpoint, Func<int> serverPid, CancellationToken ct)
+    private static async Task<(ControllerFact?, string?)> QueryAsync(HttpClient http, string kind, string endpoint, Func<int> serverPid, RuleCheckRequest? rules, CancellationToken ct)
     {
         try
         {
@@ -303,12 +307,152 @@ public sealed class ControllerProbe : IControllerProbe
             var selection = c.Mode is not null && c.Mode.Equals("global", StringComparison.OrdinalIgnoreCase)
                 ? await FollowGlobalAsync(http, ct).ConfigureAwait(false)
                 : SelectionOutcome.NotApplicable;
-            return (new ControllerFact(kind, endpoint, serverPid(), version, c.Mode, c.TunEnabled, c.TunDevice, c.Ports, selection), null);
+            var fact = new ControllerFact(kind, endpoint, serverPid(), version, c.Mode, c.TunEnabled, c.TunDevice, c.Ports, selection);
+            if (rules is not null && fact.RoutesThroughProxy == true)
+            {
+                fact = fact with { Rules = await CheckRulesAsync(http, rules, ct).ConfigureAwait(false) };
+            }
+
+            return (fact, null);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or UnauthorizedAccessException or TimeoutException)
         {
             var denied = ex as UnauthorizedAccessException ?? ex.InnerException as UnauthorizedAccessException ?? ex.InnerException?.InnerException as UnauthorizedAccessException;
             return (null, denied?.Message ?? ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Largest /connections or /rules response read (a busy core lists thousands of connections).</summary>
+    private const int MaxListBytes = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// The optional rule check: which outbound carries each connection of a protected app.
+    /// The response is parsed in a pooled buffer that is cleared afterwards; only counts leave.
+    /// </summary>
+    internal static async Task<RuleCheckFact> CheckRulesAsync(HttpClient http, RuleCheckRequest request, CancellationToken ct)
+    {
+        (int Examined, Dictionary<string, int> Leaves, int ByPath, int BySocket)? parsed;
+        var matcher = new ProtectedConnectionMatcher(request);
+        try
+        {
+            var (buffer, length) = await GetPooledAsync(http, "/connections", ct).ConfigureAwait(false);
+            try
+            {
+                parsed = ConnectionsJson.Parse(buffer.AsSpan(0, length), matcher.Match);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or InvalidDataException or System.ComponentModel.Win32Exception)
+        {
+            return RuleCheckFact.Failed($"/connections: {ex.Message}");
+        }
+
+        if (parsed is null)
+        {
+            return RuleCheckFact.Failed("/connections unreadable");
+        }
+
+        var (examined, leaves, byPath, bySocket) = parsed.Value;
+        int direct = 0, proxied = 0, unknown = 0;
+        foreach (var (leaf, count) in leaves)
+        {
+            var hop = Hop.Unknown;
+            if (leaf.Length > 0)
+            {
+                try
+                {
+                    var body = await GetAsync(http, "/proxies/" + Uri.EscapeDataString(leaf), ct).ConfigureAwait(false);
+                    hop = Classify(ClashApiJson.ParseProxy(body)?.Type);
+                    Array.Clear(body);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+                {
+                    hop = Hop.Unknown;
+                }
+            }
+
+            switch (hop)
+            {
+                case Hop.Direct: direct += count; break;
+                case Hop.Node: proxied += count; break;
+                default: unknown += count; break; // a group as carrier, reject, or an unknown type
+            }
+        }
+
+        string? fingerprint = null;
+        if (direct > 0 || request.WantRulesFingerprint)
+        {
+            fingerprint = await RulesFingerprintAsync(http, ct).ConfigureAwait(false);
+        }
+
+        return new RuleCheckFact(examined, byPath + bySocket, byPath, bySocket, direct, proxied, unknown, fingerprint, null);
+    }
+
+    internal static async Task<string?> RulesFingerprintAsync(HttpClient http, CancellationToken ct)
+    {
+        try
+        {
+            var (buffer, length) = await GetPooledAsync(http, "/rules", ct).ConfigureAwait(false);
+            try
+            {
+                return ConnectionsJson.RulesFingerprint(buffer.AsSpan(0, length));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reads a response into a rented buffer (the caller returns it, cleared).</summary>
+    private static async Task<(byte[] Buffer, int Length)> GetPooledAsync(HttpClient http, string path, CancellationToken ct)
+    {
+        using var response = await http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"{path}: HTTP {(int)response.StatusCode}");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        var length = 0;
+        try
+        {
+            while (true)
+            {
+                if (length == buffer.Length)
+                {
+                    if (buffer.Length >= MaxListBytes)
+                    {
+                        throw new InvalidDataException($"{path}: response larger than {MaxListBytes / (1024 * 1024)} MB");
+                    }
+
+                    var bigger = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length * 2, MaxListBytes));
+                    buffer.AsSpan(0, length).CopyTo(bigger);
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                    buffer = bigger;
+                }
+
+                var n = await stream.ReadAsync(buffer.AsMemory(length), ct).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    return (buffer, length);
+                }
+
+                length += n;
+            }
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            throw;
         }
     }
 

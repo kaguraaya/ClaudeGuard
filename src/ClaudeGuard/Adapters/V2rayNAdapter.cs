@@ -361,9 +361,13 @@ public static class V2rayNClassifier
         {
             unknowns.Add("Xray has no read-only controller: its routing (DIRECT rules) is not checked");
         }
+        else if (singBoxController?.Rules is { } rules)
+        {
+            facts.Add(rules.Describe());
+        }
         else if (verdict is PathVerdict.TunUp or PathVerdict.SystemProxyOnly)
         {
-            unknowns.Add("whether a routing rule sends Claude's domains DIRECT is not checked (rules are not read)");
+            unknowns.Add("whether a routing rule sends Claude's connections DIRECT is not checked (Protection:Path:RuleCheck is Off)");
         }
 
         return new ProxyObservation(ProxyClient.V2rayN, gui?.FileVersion, combination, verdict, cores, tun, facts, unknowns,

@@ -15,8 +15,13 @@ namespace ClaudeGuard.Adapters;
 /// <item>Local proxy port: owned only by a verified core of that client (path known), and,
 /// where a controller exists, the controller does not say DIRECT.</item>
 /// </list>
-/// What is not checked (rule-level DIRECT, Xray routing, upstream health) is listed in the
-/// notes, never assumed. Evidence expires after <c>EvidenceTtlSeconds</c>: mode switches
+/// Optional (Protection:Path:RuleCheck, default Off): whether the core's rules send a
+/// protected app's connections DIRECT (<see cref="RuleCheckMode"/>). In Block mode a client
+/// whose core was seen doing so loses its permits until its rules change, its core
+/// restarts, or the user asks for a retry; the first such connection has already left
+/// before it can be seen (the check reads the core's live connection list).
+/// What is not checked (rule-level DIRECT while the check is off, Xray routing, upstream
+/// health) is listed in the notes, never assumed. Evidence expires after <c>EvidenceTtlSeconds</c>: mode switches
 /// raise no system event, so the controller re-verifies at expiry.
 /// </summary>
 public sealed class AdapterPathVerifier : IPathVerifier
@@ -28,6 +33,15 @@ public sealed class AdapterPathVerifier : IPathVerifier
     private readonly Func<IReadOnlyList<ListenerInfo>> _listeners;
     private readonly Func<uint, ulong> _indexToLuid;
     private readonly Func<DateTime> _now;
+    private readonly Func<IReadOnlyCollection<string>> _protectedApps;
+    private readonly Func<IReadOnlyList<LocalEndpoint>> _localEndpoints;
+    private readonly Func<int, string?> _imagePath;
+    private readonly Func<DateTime?> _retryRequestedUtc;
+    private readonly Func<(string? Value, string? Problem)> _ruleCheckOverride;
+    private readonly Dictionary<ProxyClient, RuleLatch> _latches = [];
+
+    /// <summary>A client whose core was seen sending a protected app DIRECT (Block mode).</summary>
+    private sealed record RuleLatch(int CorePid, DateTime? CoreStart, string? RulesFingerprint, DateTime SinceUtc, int Direct);
 
     public AdapterPathVerifier(
         Func<PathVerificationOptions> options,
@@ -36,7 +50,12 @@ public sealed class AdapterPathVerifier : IPathVerifier
         Func<string, (V2rayNSettings?, string?)>? readV2rayN = null,
         Func<IReadOnlyList<ListenerInfo>>? listeners = null,
         Func<uint, ulong>? indexToLuid = null,
-        Func<DateTime>? now = null)
+        Func<DateTime>? now = null,
+        Func<IReadOnlyCollection<string>>? protectedApps = null,
+        Func<IReadOnlyList<LocalEndpoint>>? localEndpoints = null,
+        Func<int, string?>? imagePath = null,
+        Func<DateTime?>? retryRequestedUtc = null,
+        Func<(string? Value, string? Problem)>? ruleCheckOverride = null)
     {
         _options = options;
         _snapshot = snapshot ?? SystemSnapshot.Take;
@@ -45,14 +64,109 @@ public sealed class AdapterPathVerifier : IPathVerifier
         _readV2rayN = readV2rayN ?? V2rayNClassifier.ReadSettingsFor;
         _indexToLuid = indexToLuid ?? WfpEngine.InterfaceIndexToLuid;
         _now = now ?? (() => DateTime.UtcNow);
+        _protectedApps = protectedApps ?? (() => []);
+        _localEndpoints = localEndpoints ?? (() => ListenerTable.ReadLocalEndpoints().Select(e => new LocalEndpoint(e.Address, e.Port, e.Udp, e.Pid)).ToList());
+        _imagePath = imagePath ?? (pid => ListenerTable.ProcessImage(pid).Path);
+        _retryRequestedUtc = retryRequestedUtc ?? RuleCheckRetry.RequestedUtc;
+        _ruleCheckOverride = ruleCheckOverride ?? (() => (UserSettings.RuleCheck(out var problem), problem));
     }
 
     public async Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken)
     {
+        var options = _options();
+        // The user's choice (--rule-check, user-settings.json) wins over appsettings.json.
+        var (userChoice, settingsProblem) = _ruleCheckOverride();
+        var mode = RuleCheckModes.Parse(userChoice ?? options.RuleCheck);
+        var request = mode == RuleCheckMode.Off ? null
+            : new RuleCheckRequest(_protectedApps().ToHashSet(StringComparer.OrdinalIgnoreCase), _localEndpoints, _imagePath) { WantRulesFingerprint = _latches.Count > 0 };
+        if (mode != RuleCheckMode.Block)
+        {
+            _latches.Clear();
+        }
+
         var snapshot = _snapshot();
-        var observations = await ProxyObserver.ObserveAsync(snapshot, _probe, _readV2rayN, cancellationToken).ConfigureAwait(false);
-        var ttl = TimeSpan.FromSeconds(Math.Clamp(_options().EvidenceTtlSeconds, 2, 60));
-        return Decide(observations, _listeners(), _indexToLuid, ttl, _now());
+        var observations = await ProxyObserver.ObserveAsync(snapshot, _probe, _readV2rayN, cancellationToken, request).ConfigureAwait(false);
+        var ttl = TimeSpan.FromSeconds(Math.Clamp(options.EvidenceTtlSeconds, 2, 60));
+        var (blocks, ruleNotes) = EvaluateRules(mode, observations);
+        if (settingsProblem is not null)
+        {
+            ruleNotes.Add(settingsProblem);
+        }
+
+        var evidence = Decide(observations, _listeners(), _indexToLuid, ttl, _now(), blocks);
+        return ruleNotes.Count == 0 ? evidence : evidence with { Notes = [.. evidence.Notes, .. ruleNotes] };
+    }
+
+    /// <summary>
+    /// Turns rule-check results into per-client blocks (Block mode) and notes. Internal for tests.
+    /// A failed check never blocks by itself (it is reported); a latch survives a failed check.
+    /// </summary>
+    internal (IReadOnlyDictionary<ProxyClient, string> Blocks, List<string> Notes) EvaluateRules(RuleCheckMode mode, IReadOnlyList<ProxyObservation> observations)
+    {
+        var blocks = new Dictionary<ProxyClient, string>();
+        var notes = new List<string>();
+        if (mode == RuleCheckMode.Off)
+        {
+            return (blocks, notes);
+        }
+
+        var retry = _retryRequestedUtc();
+        foreach (var o in observations)
+        {
+            var name = o.Client == ProxyClient.ClashVergeRev ? "Clash Verge Rev" : "v2rayN";
+            var c = o.Controller;
+            var core = c is null ? null : o.Cores.FirstOrDefault(p => p.Pid == c.ServerPid);
+            var rules = c?.Rules;
+            if (c is null)
+            {
+                notes.Add($"{name}: rule check not possible: no answering controller" + (o.Cores.Any(p => p.Name.Equals("xray", StringComparison.OrdinalIgnoreCase)) ? " (Xray has none)" : ""));
+            }
+            else if (rules is null && c.RoutesThroughProxy == true)
+            {
+                notes.Add($"{name}: rule check not run");
+            }
+            else if (rules?.Problem is { } problem)
+            {
+                notes.Add($"{name}: rule check failed ({problem}); not treated as DIRECT");
+            }
+
+            if (mode == RuleCheckMode.Warn)
+            {
+                if (rules is { Direct: > 0 })
+                {
+                    notes.Add($"{name}: WARNING: the core's rules send {rules.Direct} connection(s) of a protected app DIRECT (RuleCheck = Warn: permit kept)");
+                }
+
+                continue;
+            }
+
+            // Block mode: keep, release or set the latch.
+            if (_latches.TryGetValue(o.Client, out var latch))
+            {
+                var release = core is null || core.Pid != latch.CorePid || core.StartUtc != latch.CoreStart ? "the core restarted"
+                    : rules?.RulesFingerprint is { } fp && latch.RulesFingerprint is not null && fp != latch.RulesFingerprint ? "its rules changed"
+                    : retry is { } at && at > latch.SinceUtc ? "a retry was requested"
+                    : null;
+                if (release is not null && rules is not { Direct: > 0 })
+                {
+                    _latches.Remove(o.Client);
+                    notes.Add($"{name}: rule-check block released ({release}); checking again");
+                }
+                else if (release is null)
+                {
+                    blocks[o.Client] = $"{name}: blocked by the rule check since {latch.SinceUtc:u}: the core's rules sent {latch.Direct} connection(s) of a protected app DIRECT. Released when its rules change, the core restarts, or 'ClaudeGuard.exe --rule-check retry'.";
+                    continue;
+                }
+            }
+
+            if (rules is { Direct: > 0 } && core is not null)
+            {
+                _latches[o.Client] = new RuleLatch(core.Pid, core.StartUtc, rules.RulesFingerprint, _now(), rules.Direct);
+                blocks[o.Client] = $"{name}: blocked by the rule check: the core's rules send {rules.Direct} connection(s) of a protected app DIRECT (RuleCheck = Block). Released when its rules change, the core restarts, or 'ClaudeGuard.exe --rule-check retry'.";
+            }
+        }
+
+        return (blocks, notes);
     }
 
     /// <summary>v2rayN with sing-box as its only core: sing-box does the routing, so its controller decides.</summary>
@@ -66,7 +180,8 @@ public sealed class AdapterPathVerifier : IPathVerifier
         IReadOnlyList<ListenerInfo> listeners,
         Func<uint, ulong> indexToLuid,
         TimeSpan ttl,
-        DateTime now)
+        DateTime now,
+        IReadOnlyDictionary<ProxyClient, string>? ruleBlocks = null)
     {
         if (observations.Count == 0)
         {
@@ -90,6 +205,12 @@ public sealed class AdapterPathVerifier : IPathVerifier
             if (o.Verdict == PathVerdict.CoreDirect)
             {
                 notes.Add($"{name}: the core routes DIRECT (mode {mode}): no permit");
+                continue;
+            }
+
+            if (ruleBlocks is not null && ruleBlocks.TryGetValue(o.Client, out var ruleBlock))
+            {
+                notes.Add(ruleBlock + " No permit.");
                 continue;
             }
 

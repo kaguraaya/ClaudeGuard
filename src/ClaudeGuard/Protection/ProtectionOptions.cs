@@ -68,6 +68,16 @@ public sealed class PathVerificationOptions
 
     public bool UsesAdapters => string.Equals(Source, "Adapters", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Optional rule-level check (S3c): "Off" (default), "Warn" or "Block". When on, the
+    /// service reads the proxy core's live connection list through the controller it already
+    /// uses, looks only at the connections of protected apps (process path, local socket and
+    /// carrying outbound; never hosts or destinations) and finds out whether a rule sends
+    /// them DIRECT. Turn on with <c>ClaudeGuard.exe --rule-check warn|block</c>, which
+    /// explains the trade-offs first. Adapters source only.
+    /// </summary>
+    public string RuleCheck { get; set; } = "Off";
+
     /// <summary>Exact interface aliases (e.g. a TUN adapter's name) that count as a verified path while up.</summary>
     public List<string> TunInterfaceAliases { get; set; } = [];
 

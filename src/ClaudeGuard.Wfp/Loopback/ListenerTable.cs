@@ -6,15 +6,18 @@ using Microsoft.Win32;
 namespace ClaudeGuard.Wfp.Loopback;
 
 /// <summary>
-/// Reads the system TCP listener table (GetExtendedTcpTable, listeners only) and the
-/// owning processes' image paths. Only addresses, ports, PIDs, image paths and start
-/// times are read; nothing about connections, payloads or other users' data.
+/// Reads the system TCP listener table (GetExtendedTcpTable) and the owning processes'
+/// image paths; for the optional rule check also local TCP/UDP endpoints. Only local
+/// addresses, ports, PIDs, image paths and start times are read; nothing about remote
+/// peers, payloads or other users' data.
 /// </summary>
 public static unsafe partial class ListenerTable
 {
     private const int AfInet = 2;
     private const int AfInet6 = 23;
     private const int TcpTableOwnerPidListener = 3;
+    private const int TcpTableOwnerPidAll = 5;
+    private const int UdpTableOwnerPid = 1;
     private const uint ErrorInsufficientBuffer = 122;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint Synchronize = 0x00100000;
@@ -38,6 +41,25 @@ public static unsafe partial class ListenerTable
             result.Add(new ListenerInfo(address, port, pid, info.Path, info.Start));
         }
 
+        return result;
+    }
+
+    /// <summary>
+    /// Every local TCP endpoint (any state) and UDP endpoint with its owning PID: addresses
+    /// and ports only, nothing about the remote side. Used by the optional rule check to
+    /// tell which process a proxy core's connection came from.
+    /// </summary>
+    public static IReadOnlyList<(IPAddress Address, ushort Port, bool Udp, int Pid)> ReadLocalEndpoints()
+    {
+        var tcp = new List<(IPAddress, ushort, int)>();
+        ReadFamily(AfInet, tcp, TcpTableOwnerPidAll, udp: false);
+        ReadFamily(AfInet6, tcp, TcpTableOwnerPidAll, udp: false);
+        var udp = new List<(IPAddress, ushort, int)>();
+        ReadFamily(AfInet, udp, UdpTableOwnerPid, udp: true);
+        ReadFamily(AfInet6, udp, UdpTableOwnerPid, udp: true);
+        var result = new List<(IPAddress, ushort, bool, int)>(tcp.Count + udp.Count);
+        result.AddRange(tcp.Select(t => (t.Item1, t.Item2, false, t.Item3)));
+        result.AddRange(udp.Select(u => (u.Item1, u.Item2, true, u.Item3)));
         return result;
     }
 
@@ -92,10 +114,16 @@ public static unsafe partial class ListenerTable
         return new ProcessExitHandle(h);
     }
 
-    private static void ReadFamily(int family, List<(IPAddress, ushort, int)> into)
+    private static void ReadFamily(int family, List<(IPAddress, ushort, int)> into) =>
+        ReadFamily(family, into, TcpTableOwnerPidListener, udp: false);
+
+    private static uint Table(void* buffer, ref uint size, int family, int tableClass, bool udp) =>
+        udp ? GetExtendedUdpTable(buffer, ref size, false, family, tableClass, 0) : GetExtendedTcpTable(buffer, ref size, false, family, tableClass, 0);
+
+    private static void ReadFamily(int family, List<(IPAddress, ushort, int)> into, int tableClass, bool udp)
     {
         uint size = 0;
-        var rc = GetExtendedTcpTable(null, ref size, false, family, TcpTableOwnerPidListener, 0);
+        var rc = Table(null, ref size, family, tableClass, udp);
         if (rc != ErrorInsufficientBuffer && rc != 0)
         {
             throw new System.ComponentModel.Win32Exception((int)rc, "GetExtendedTcpTable");
@@ -107,7 +135,7 @@ public static unsafe partial class ListenerTable
             var buffer = (byte*)NativeMemory.Alloc(size);
             try
             {
-                rc = GetExtendedTcpTable(buffer, ref size, false, family, TcpTableOwnerPidListener, 0);
+                rc = Table(buffer, ref size, family, tableClass, udp);
                 if (rc == ErrorInsufficientBuffer)
                 {
                     continue;
@@ -118,7 +146,15 @@ public static unsafe partial class ListenerTable
                     throw new System.ComponentModel.Win32Exception((int)rc, "GetExtendedTcpTable");
                 }
 
-                Parse(new ReadOnlySpan<byte>(buffer, (int)size), family, into);
+                if (udp)
+                {
+                    ParseUdp(new ReadOnlySpan<byte>(buffer, (int)size), family, into);
+                }
+                else
+                {
+                    Parse(new ReadOnlySpan<byte>(buffer, (int)size), family, into);
+                }
+
                 return;
             }
             finally
@@ -163,6 +199,32 @@ public static unsafe partial class ListenerTable
         }
     }
 
+    /// <summary>Parses MIB_UDPTABLE_OWNER_PID / MIB_UDP6TABLE_OWNER_PID. Internal for tests.</summary>
+    internal static void ParseUdp(ReadOnlySpan<byte> table, int family, List<(IPAddress, ushort, int)> into)
+    {
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(table);
+        if (family == AfInet)
+        {
+            // MIB_UDPROW_OWNER_PID: localAddr, localPort, pid (3 × DWORD)
+            const int rowSize = 12;
+            for (var i = 0; i < count; i++)
+            {
+                var row = table.Slice(4 + (i * rowSize), rowSize);
+                into.Add((new IPAddress(row[..4]), PortFromDword(row.Slice(4, 4)), (int)BinaryPrimitives.ReadUInt32LittleEndian(row.Slice(8, 4))));
+            }
+        }
+        else
+        {
+            // MIB_UDP6ROW_OWNER_PID: localAddr[16], localScopeId, localPort, pid
+            const int rowSize = 28;
+            for (var i = 0; i < count; i++)
+            {
+                var row = table.Slice(4 + (i * rowSize), rowSize);
+                into.Add((new IPAddress(row[..16]), PortFromDword(row.Slice(20, 4)), (int)BinaryPrimitives.ReadUInt32LittleEndian(row.Slice(24, 4))));
+            }
+        }
+    }
+
     /// <summary>The port is in network byte order in the low 16 bits of the DWORD.</summary>
     private static ushort PortFromDword(ReadOnlySpan<byte> dword) => BinaryPrimitives.ReadUInt16BigEndian(dword[..2]);
 
@@ -200,6 +262,9 @@ public static unsafe partial class ListenerTable
 
     [LibraryImport("iphlpapi.dll")]
     private static partial uint GetExtendedTcpTable(void* table, ref uint size, [MarshalAs(UnmanagedType.Bool)] bool order, int family, int tableClass, uint reserved);
+
+    [LibraryImport("iphlpapi.dll")]
+    private static partial uint GetExtendedUdpTable(void* table, ref uint size, [MarshalAs(UnmanagedType.Bool)] bool order, int family, int tableClass, uint reserved);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint pid);

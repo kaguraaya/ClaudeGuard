@@ -310,15 +310,19 @@ public class ControllerClassificationTests
 
         public List<IReadOnlySet<int>> PipeCorePids { get; } = [];
 
-        public Task<(ControllerFact?, string?)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct)
+        public List<RuleCheckRequest?> RuleRequests { get; } = [];
+
+        public Task<(ControllerFact?, string?)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null)
         {
             PipeCorePids.Add(corePids);
+            RuleRequests.Add(rules);
             return Task.FromResult<(ControllerFact?, string?)>((Pipe, Pipe is null ? "none" : null));
         }
 
-        public Task<(ControllerFact?, string?)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct)
+        public Task<(ControllerFact?, string?)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct, RuleCheckRequest? rules = null)
         {
             LoopbackCalls.Add((corePid, port));
+            RuleRequests.Add(rules);
             return Task.FromResult<(ControllerFact?, string?)>((Loopback, Loopback is null ? "none" : null));
         }
     }

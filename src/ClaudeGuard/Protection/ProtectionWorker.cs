@@ -89,7 +89,7 @@ public sealed class ProtectionWorker : BackgroundService
             new ClaudeGuard.Adapters.SelectingPathVerifier(
                 () => _options.CurrentValue.Path,
                 new ConfiguredPathVerifier(() => _options.CurrentValue.Path),
-                new ClaudeGuard.Adapters.AdapterPathVerifier(() => _options.CurrentValue.Path)),
+                new ClaudeGuard.Adapters.AdapterPathVerifier(() => _options.CurrentValue.Path, protectedApps: () => registry.Current)),
             apps,
             TimeSpan.FromMilliseconds(Math.Clamp(options.StabilityWindowMs, 0, 30_000)),
             m => _logger.LogInformation("{Message}", m));
