@@ -1,7 +1,8 @@
 name: Soak
 
 # v0.3 long-run measurement: the service with its shipped configuration and a real Mihomo
-# TUN, 30 min idle then 60 min with a fault every minute, for two evidence TTLs.
+# TUN, 30 min idle then 60 min with a fault every minute, for two evidence TTLs. By hand,
+# up to ~5.5 h in one job (hosted runner limit 6 h): the longest run CI can give.
 # Runs when the soak itself changes (durations from scripts/soak/minutes.txt), or by hand.
 on:
   push:
@@ -23,6 +24,9 @@ on:
       service_env:
         description: 'Service environment variants as a JSON list of ";"-separated NAME=VALUE strings ("" = as installed, "none" = runtime defaults)'
         default: '[""]'
+      job_timeout_minutes:
+        description: Job time limit (minutes; hosted runners allow at most 360, so keep idle + churn + ~20 below it)
+        default: "170"
       rule_checks:
         description: 'Protection:Path:RuleCheck variants as a JSON list ("Off" = shipped, "Warn", "Block")'
         default: '["Off"]'
@@ -43,7 +47,7 @@ jobs:
   soak:
     name: TTL ${{ matrix.ttl }} s ${{ matrix.env }} RuleCheck ${{ matrix.rulecheck }}
     runs-on: windows-2025
-    timeout-minutes: 170
+    timeout-minutes: ${{ fromJSON(inputs.job_timeout_minutes || '170') }}
     strategy:
       fail-fast: false
       matrix:
