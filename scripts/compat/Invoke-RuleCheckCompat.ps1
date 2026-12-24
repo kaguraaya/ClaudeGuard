@@ -29,7 +29,9 @@ param(
     [Parameter(Mandatory)] [ValidateSet("mihomo", "sing-box")] [string]$Kind,
     [Parameter(Mandatory)] [string]$Tag,
     [Parameter(Mandatory)] [string]$ProbeDir,
-    [string]$OutDir = "TestResults/compat"
+    [string]$OutDir = "TestResults/compat",
+    # Also run "ClaudeGuard.exe --measure-alloc" against the running core (footprint data).
+    [switch]$MeasureAllocations
 )
 
 $ErrorActionPreference = "Stop"
@@ -247,6 +249,16 @@ try {
                 else {
                     Check "$name attributed by local socket" ($f.BySocket -eq 3 -and $f.ByPath -eq 0) "byPath $($f.ByPath) bySocket $($f.BySocket)"
                 }
+            }
+            if ($MeasureAllocations -and -not $find) {
+                foreach ($gen0 in @("400000", "")) {
+                    $env:DOTNET_GCgen0size = $gen0
+                    $alloc = & $GuardExe --measure-alloc 100 --app $AppExe 2>&1 | Out-String
+                    $label = if ($gen0) { "gen0-4MB" } else { "gen0-default" }
+                    Set-Content (Join-Path $OutDir "alloc-$Kind-$Tag-$label.json") $alloc
+                    Log "measure-alloc ($label):`n$alloc"
+                }
+                Remove-Item Env:\DOTNET_GCgen0size -ErrorAction SilentlyContinue
             }
         }
         finally {

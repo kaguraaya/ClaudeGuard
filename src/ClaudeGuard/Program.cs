@@ -47,6 +47,12 @@ if (args.Contains("--check-rules", StringComparer.OrdinalIgnoreCase))
     return await ClaudeGuard.Adapters.RuleCheckProbeCli.RunAsync(args, Console.Out);
 }
 
+if (args.Contains("--measure-alloc", StringComparer.OrdinalIgnoreCase))
+{
+    // Read-only: allocation and CPU per call of each verification stage (footprint work).
+    return await ClaudeGuard.Diagnostics.AllocationProbe.RunAsync(args, Console.Out);
+}
+
 if (args.Contains("--discover-claude", StringComparer.OrdinalIgnoreCase))
 {
     // Read-only: which Claude Desktop / Claude Code executables the service would protect
