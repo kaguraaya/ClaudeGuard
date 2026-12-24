@@ -75,8 +75,22 @@ if (-not $iscc) {
     throw "Could not find ISCC.exe (Inno Setup compiler). Install it with 'winget install JRSoftware.InnoSetup' or from https://jrsoftware.org/isinfo.php, then re-run this script."
 }
 
+# Used by the installer (upgrade) and the uninstaller: stop the service and wait until its
+# process has really exited. A new instance started while the old one is still shutting
+# down exits at once (single-instance mutex), so a fixed sleep is not enough.
+$stopAndWait = @'
+$s = Get-Service ClaudeGuard -ErrorAction SilentlyContinue
+if ($s) {
+    $p = (Get-CimInstance Win32_Service -Filter "Name='ClaudeGuard'").ProcessId
+    Stop-Service ClaudeGuard -Force -ErrorAction SilentlyContinue
+    try { $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) } catch { }
+    if ($p) { Wait-Process -Id $p -Timeout 60 -ErrorAction SilentlyContinue }
+}
+'@
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($stopAndWait))
+
 Write-Host "Compiling installer with $iscc..." -ForegroundColor Cyan
-& $iscc $IssScript
+& $iscc "/DStopAndWait=-NoProfile -NonInteractive -EncodedCommand $encoded" $IssScript
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }

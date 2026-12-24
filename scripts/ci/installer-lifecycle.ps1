@@ -57,6 +57,11 @@ function Check-Installed([string]$route) {
     $w = ClaudeGuard-WfpObjects $Work
     $script:results["$route.wfp"] = $w
     Check "${route}: no filters with no protected apps" ($w.filterKeys.Count -eq 0) $w
+    # Keep the service's own log and the SCM's view of it, for any failure above.
+    $svcLogs = Join-Path $env:ProgramData "ClaudeGuard\logs"
+    if (Test-Path $svcLogs) { Copy-Item $svcLogs (Join-Path $Logs "service-logs-$route") -Recurse -Force }
+    $script:results["$route.scmEvents"] = @(Get-WinEvent -FilterHashtable @{ LogName = "System"; ProviderName = "Service Control Manager"; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match "ClaudeGuard" } | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $($_.Message)" })
 }
 
 function Check-Removed([string]$route, $before) {
@@ -94,9 +99,11 @@ try {
     Check "installer: global settings unchanged while installed" (Same-Settings $during $before) @{ before = $before; during = $during }
 
     $oldPid = (Service-Info).pid
+    Remove-Item $StatusFile -ErrorAction SilentlyContinue   # the upgraded service must write a fresh one
     $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$(Join-Path $Logs 'setup-upgrade.log')`"" -Wait -PassThru
     Check "upgrade: exit code 0" ($p.ExitCode -eq 0) $p.ExitCode
     Check-Installed "upgrade"
+    Check "upgrade: old service process has exited" (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) $oldPid
     Check "upgrade: service process replaced" ((Service-Info).pid -ne $oldPid) @{ old = $oldPid; new = (Service-Info).pid }
     Check "upgrade: exactly one ClaudeGuard service" (@(Get-CimInstance Win32_Service | Where-Object { $_.Name -like "ClaudeGuard*" }).Count -eq 1)
 

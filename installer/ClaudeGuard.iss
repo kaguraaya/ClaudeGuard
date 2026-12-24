@@ -17,6 +17,12 @@
 #define AppExeName "ClaudeGuard.exe"
 #define TrayExeName "ClaudeGuard.Tray.exe"
 #define ServiceName "ClaudeGuard"
+; Stops the service and waits (up to 60 s) until it is stopped and its process has exited
+; (sc stop only asks). Passed by build-installer.ps1 as PowerShell -EncodedCommand
+; arguments, so no quoting has to survive ISPP, [Run] and Pascal strings.
+#ifndef StopAndWait
+  #error Build with build-installer.ps1 (defines StopAndWait)
+#endif
 
 [Setup]
 AppId={{B7B6E6C1-6E6E-4B7C-9B7C-2C1F6E7A9A11}
@@ -78,7 +84,8 @@ Filename: "{app}\{#TrayExeName}"; WorkingDir: "{app}"; Description: "Launch Clau
 ; provider and restores the inherited backend's DNS/IPv6/firewall changes only if its
 ; backup files exist, so uninstalling never leaves an app blocked or a setting changed.
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM {#TrayExeName} /F"; Flags: runhidden waituntilterminated; RunOnceId: "KillTray"
-Filename: "{sys}\sc.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
+; Stop-Service waits until the service has really stopped (sc stop only asks).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "{#StopAndWait}"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
 Filename: "{app}\{#AppExeName}"; Parameters: "--panic-reset"; Flags: runhidden waituntilterminated; RunOnceId: "PanicReset"
 Filename: "{sys}\sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteService"
 
@@ -94,8 +101,14 @@ begin
     // upgrade/repair) is safe - mirrors install.ps1's "safe to re-run" behavior.
     // Errors are expected and harmless if no prior installation exists.
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#TrayExeName} /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(2000);
+    // Wait until the old service process has really exited: sc stop only asks, and a
+    // new instance started while the old one is still shutting down exits at once
+    // (single-instance mutex). Fallback for a missing PowerShell: sc stop + fixed wait.
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), ExpandConstant('{#StopAndWait}'), '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      Sleep(5000);
+    end;
     Exec(ExpandConstant('{sys}\sc.exe'), 'delete {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1000);
   end;
