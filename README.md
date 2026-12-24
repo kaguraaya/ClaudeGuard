@@ -189,7 +189,10 @@ Cost, measured with `--measure-alloc` against the latest Mihomo on a CI runner (
 connections in the list): a verification takes about 55 KB of short-lived allocations and
 5.5 ms of CPU with the check off, and about 102 KB and 9–10 ms with it on. That is about
 +47 KB and +4 ms per check, or about 3 s of CPU per hour at the default 5 s interval. The
-cost grows with the number of open connections the core reports.
+cost grows with the number of open connections the core reports. In a one-hour soak
+with a real Mihomo TUN, measured before the allocation work above, turning on Block cost
+0.08–0.13 percentage points of one core and about 2 MB of memory. It had no effect on
+recovery times, and it never blocked the correctly proxied test app (0 DIRECT, 0 unknown).
 
 **Control pipe (v0.3, `"ControlPipe": true`).** The tray and the command line talk to
 the running service over a local named pipe, `\\.\pipe\ClaudeGuard.Control.v1`. Any
