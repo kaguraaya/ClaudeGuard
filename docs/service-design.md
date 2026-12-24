@@ -38,13 +38,18 @@ Starting --EnsureLocked ok--> Blocked --evidence stable for StabilityWindowMs an
 
 | Trigger | Action |
 |---|---|
-| `NetworkChange` address/availability (debounced 500 ms) | re-verify |
+| Native IP Helper notifications: interface, route and unicast address changes, IPv4 and IPv6 (`NotifyIpInterfaceChange`, `NotifyRouteChange2`, `NotifyUnicastIpAddressChange`; debounced 500 ms). Fallback if unavailable: .NET `NetworkChange` (address changes only) | re-verify |
 | Exit of a process the evidence depends on (proxy core owning the port) | re-verify (exit wait handle) |
+| Start of a proxy client or core process (`Win32_ProcessStartTrace`, filtered by WMI to the fixed names the adapters read; pid and name only) | re-verify after 1 s and after 4 s |
+| Adapter evidence expiry (`EvidenceTtlSeconds`): while a permit depends on it, and while a controller answers but refuses (mode direct, TUN off) | re-verify |
 | WFP filter added/deleted under our provider (`FwpmFilterSubscribeChanges0`, debounced 200 ms) | re-ensure lock, re-query |
 | Watchdog, `WatchdogSeconds` (default 60 s) | re-ensure lock, re-verify |
 | Loopback policy | see [loopback-policy.md](loopback-policy.md); default Strict with nothing allowed does no periodic work |
 
-A new listener on the proxy port (core restarted) is noticed by the watchdog.
+A restarted core is noticed by its process start (and, in TUN mode, by its adapter's
+interface notification), not only by the watchdog. Switching a client back from mode
+direct is a controller change without a network event; it is noticed within one evidence
+TTL.
 
 ## Files (`%ProgramData%\ClaudeGuard`)
 

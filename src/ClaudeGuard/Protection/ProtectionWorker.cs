@@ -118,10 +118,41 @@ public sealed class ProtectionWorker : BackgroundService
             notes.Add("Local connections: Balanced (compatibility) mode is on. Limitations: classification by executable name; a port re-bound by a still-running process goes unnoticed until the next check. See docs/loopback-policy.md.");
         }
 
+        // Network events: Windows' native route / interface / address notifications (a TUN
+        // adapter coming up, a route change). Fallback: .NET's address-change event.
+        NetworkNotifications? native = null;
         NetworkAddressChangedEventHandler onAddress = (_, _) => reverify.Signal();
         NetworkAvailabilityChangedEventHandler onAvailability = (_, _) => reverify.Signal();
-        NetworkChange.NetworkAddressChanged += onAddress;
-        NetworkChange.NetworkAvailabilityChanged += onAvailability;
+        try
+        {
+            native = NetworkNotifications.Start(_ => reverify.Signal());
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            notes.Add($"Native network notifications unavailable ({ex.Message}); address changes only, route changes are noticed by the watchdog.");
+            _logger.LogWarning(ex, "Native network notifications unavailable; falling back to address-change events");
+            NetworkChange.NetworkAddressChanged += onAddress;
+            NetworkChange.NetworkAvailabilityChanged += onAvailability;
+        }
+
+        using var nativeScope = native;
+
+        // A proxy core (re)start: in system-proxy mode no network event follows, so re-verify
+        // once the core has had time to bind its ports, and once more for a slow start.
+        using var coreStartedSoon = new Debouncer(TimeSpan.FromSeconds(1), () => controller.ReevaluateAsync("proxy core started", stoppingToken));
+        using var coreStartedLate = new Debouncer(TimeSpan.FromSeconds(4), () => controller.ReevaluateAsync("proxy core started", stoppingToken));
+        using var coreStarts = ProcessStartWatch.TryStart(
+            ClaudeGuard.Adapters.SystemSnapshot.InterestingNames,
+            (_, _) =>
+            {
+                coreStartedSoon.Signal();
+                coreStartedLate.Signal();
+            },
+            out var coreWatchProblem);
+        if (coreStarts is null)
+        {
+            notes.Add($"Proxy core start watch unavailable ({coreWatchProblem}); a core restart without a network change is noticed at the next check.");
+        }
 
         try
         {
@@ -142,8 +173,12 @@ public sealed class ProtectionWorker : BackgroundService
         }
         finally
         {
-            NetworkChange.NetworkAddressChanged -= onAddress;
-            NetworkChange.NetworkAvailabilityChanged -= onAvailability;
+            if (native is null)
+            {
+                NetworkChange.NetworkAddressChanged -= onAddress;
+                NetworkChange.NetworkAvailabilityChanged -= onAvailability;
+            }
+
             var journal = ProtectionFiles.ReadJournal();
             journal.LastCleanStopUtc = DateTime.UtcNow;
             ProtectionFiles.WriteJournal(journal);

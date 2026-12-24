@@ -106,7 +106,8 @@ public sealed record ProxyObservation(
 /// <summary>Read-only system facts the classifiers work from; injectable for tests.</summary>
 public sealed record SystemSnapshot(IReadOnlyList<CoreProcess> Processes, IReadOnlyList<NetworkAdapterFact> Adapters, DateTime TakenUtc)
 {
-    private static readonly HashSet<string> InterestingNames = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>The proxy client and core executables (without .exe) the adapters look at.</summary>
+    public static readonly IReadOnlySet<string> InterestingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "v2rayN", "xray", "sing-box", "sing-box-client", "mihomo",
         "clash-verge", "verge-mihomo", "verge-mihomo-alpha", "clash-verge-service",

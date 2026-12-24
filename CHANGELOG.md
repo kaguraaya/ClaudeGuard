@@ -57,6 +57,17 @@ at 0.1.0; entries below this one are the upstream project's history.
   `--discover-claude` (read-only). CI: end-to-end tests with a stand-in `claude.exe`
   against the real BFE, folder notifications and process-start events.
 
+- v0.2 native events: re-verification follows Windows' own interface, route and address
+  notifications (route-only changes were invisible to .NET's `NetworkChange`), the start of
+  a proxy client or core process (a core restart in system-proxy mode has no network
+  event), and, with adapter evidence, a controller that answers but refuses is asked again
+  every TTL, so Claude gets its path back within one TTL after switching from mode direct
+  back to rule.
+- `scripts/experiment`: the comparison experiment (private plan 11) on disposable Windows
+  runners: real Mihomo / sing-box cores, TUN alone, Windows Firewall, and ClaudeGuard
+  variants, twelve failure scenarios, WFP audit events cross-checked with pktmon. The test
+  probe gains `burst` and `relay` modes.
+
 ### Changed (v0.1 service)
 
 - The inherited kill switch (DNS / IPv6 / firewall defaults / killing Claude) runs only

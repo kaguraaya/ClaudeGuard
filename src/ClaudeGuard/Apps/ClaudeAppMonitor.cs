@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Management;
+using ClaudeGuard.Interop;
 using ClaudeGuard.Wfp.Loopback;
 
 namespace ClaudeGuard.Apps;
@@ -26,7 +26,7 @@ public sealed class ClaudeAppMonitor : IDisposable
     private readonly SemaphoreSlim _scanGate = new(1, 1);
     private readonly AppWatcher _watcher;
     private readonly Timer _rescan;
-    private ManagementEventWatcher? _starts;
+    private ProcessStartWatch? _starts;
     private DiscoveryResult _last = new([], [], false);
     private bool _disposed;
 
@@ -157,31 +157,21 @@ public sealed class ClaudeAppMonitor : IDisposable
             return;
         }
 
-        try
+        // Event-driven (kernel process trace), filtered to claude.exe by WMI.
+        _starts = ProcessStartWatch.TryStart(["claude.exe"], (pid, exe) =>
         {
-            // Event-driven (kernel process trace), filtered to claude.exe by WMI.
-            // (The parser of WqlEventQuery(string) accepts only "SELECT *"; build it from parts.)
-            var query = new WqlEventQuery("Win32_ProcessStartTrace", "ProcessName = 'claude.exe'");
-            var scope = new ManagementScope(@"\\.\root\cimv2", new ConnectionOptions { EnablePrivileges = true });
-            var watcher = new ManagementEventWatcher(scope, query);
-            watcher.EventArrived += (_, e) =>
+            var scan = LastScan;
+            if (Classify(pid, scan) is { } app
+                && !_registry.Current.Contains(ClaudeGuard.Wfp.AppEgressPolicy.NormalizePath(app.Path), StringComparer.Ordinal))
             {
-                var pid = Convert.ToInt32(e.NewEvent["ProcessID"], System.Globalization.CultureInfo.InvariantCulture);
-                var scan = LastScan;
-                if (Classify(pid, scan) is { } app
-                    && !_registry.Current.Contains(ClaudeGuard.Wfp.AppEgressPolicy.NormalizePath(app.Path), StringComparer.Ordinal))
-                {
-                    _log($"Unregistered Claude executable started (pid {pid}); registering it");
-                    _ = ScanAsync("process start");
-                }
-            };
-            watcher.Start();
-            _starts = watcher;
-        }
-        catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or PlatformNotSupportedException)
+                _log($"Unregistered Claude executable started (pid {pid}); registering it");
+                _ = ScanAsync("process start");
+            }
+        }, out var problem);
+        if (_starts is null)
         {
-            ProcessStartWatchProblem = $"{ex.GetType().Name} 0x{ex.HResult:X8}: {ex.Message}";
-            _log($"Process-start watch unavailable ({ProcessStartWatchProblem}); unlisted locations are covered by the watchdog rescan only");
+            ProcessStartWatchProblem = problem;
+            _log($"Process-start watch unavailable ({problem}); unlisted locations are covered by the watchdog rescan only");
         }
     }
 
@@ -196,7 +186,6 @@ public sealed class ClaudeAppMonitor : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        _starts?.Stop();
         _starts?.Dispose();
         _watcher.Dispose();
         _rescan.Dispose();

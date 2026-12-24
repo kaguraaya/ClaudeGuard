@@ -162,8 +162,13 @@ public sealed class AdapterPathVerifier : IPathVerifier
             notes.AddRange(o.Unknowns.Select(u => $"{name}: not checked: {u}"));
         }
 
-        // Re-verify at expiry; sooner while a permit depends on the evidence.
-        var expires = now + (paths.Count > 0 ? ttl : TimeSpan.FromTicks(Math.Min(ttl.Ticks * 3, TimeSpan.FromSeconds(30).Ticks)));
+        // Re-verify at expiry: every TTL while a permit depends on the evidence, and while a
+        // controller answers but refuses (mode direct, TUN off): switching back is a controller
+        // change no network event reports, and Claude should get its path back within one TTL.
+        // Otherwise (client without an answering controller) less often; core starts and
+        // network events re-verify at once anyway.
+        var controllerAnswered = observations.Any(o => o.Controller is not null);
+        var expires = now + (paths.Count > 0 || controllerAnswered ? ttl : TimeSpan.FromTicks(Math.Min(ttl.Ticks * 3, TimeSpan.FromSeconds(30).Ticks)));
         return paths.Count == 0
             ? new PathEvidence([], string.Empty, "adapters", notes) { ExpiresUtc = expires }
             : new PathEvidence(paths, string.Join("|", fingerprint), "adapters (v0.2)", notes) { Owners = owners.Distinct().ToList(), ExpiresUtc = expires };

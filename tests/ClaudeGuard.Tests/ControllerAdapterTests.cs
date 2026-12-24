@@ -383,6 +383,7 @@ public class AdapterPathVerifierTests
     {
         var e = Decide([L(7897, 10)], Clash(Mihomo(mode, ports: 7897)));
         Assert.False(e.HasPath);
+        Assert.Equal(T + Ttl, e.ExpiresUtc); // the controller answers: switching back is noticed within one TTL
         Assert.Contains(e.Notes, n => n.Contains("DIRECT", StringComparison.Ordinal));
     }
 
