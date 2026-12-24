@@ -13,6 +13,8 @@
 //                                  open a dynamic WFP session, permit <appPath> to reach
 //                                  loopback <port>, print one line, then wait forever.
 //                                  Tests kill it to simulate the service crashing.
+//   pipe <name> <json>               one request line to a local named pipe (identification
+//                                  level); prints the response line.
 //   tamper <provider> <sublayer> <blockKey> <appPath>
 //                                  try, as whatever user runs the probe, to open BFE,
 //                                  delete the block filter, add a permit under our
@@ -147,6 +149,29 @@ if (args.Length == 5 && args[0] == "hold-permit")
     Console.Out.Flush();
     Thread.Sleep(Timeout.Infinite);
     GC.KeepAlive(engine);
+    return 0;
+}
+
+if (args.Length == 3 && args[0] == "pipe")
+{
+    // pipe <name> <json>: one request line to a local named pipe at identification level,
+    // the response line printed as is (or "ERROR <type>"). Used to talk to the control
+    // pipe as a standard user.
+    try
+    {
+        using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", args[1], System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.None, System.Security.Principal.TokenImpersonationLevel.Identification);
+        pipe.Connect(5000);
+        var request = System.Text.Encoding.UTF8.GetBytes(args[2] + "\n");
+        pipe.Write(request);
+        pipe.Flush();
+        using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8);
+        Console.WriteLine(reader.ReadLine() ?? "ERROR empty");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"ERROR {ex.GetType().Name}");
+    }
+
     return 0;
 }
 

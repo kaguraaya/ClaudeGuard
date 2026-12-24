@@ -35,6 +35,13 @@ at 0.1.0; entries below this one are the upstream project's history.
   from one `GetAdaptersAddresses` call. `--measure-alloc` reports bytes and CPU per stage.
   Per verification (latest Mihomo, CI runner): about 295 KB and 20 ms of CPU before,
   about 55 KB and 5.5 ms after.
+- Authenticated control pipe (`Protection:ControlPipe`, on by default): live status and an
+  early re-check for local users (`--control status|recheck`), and rule-check changes for
+  elevated administrators only, decided from the caller's token. The NETWORK group is
+  denied, the name is protected against squatting (first-instance flag, one instance
+  always listening), the client checks that the server is the service by its SCM process
+  ID, and requests are bounded and audited. CI covers a standard user, a squatter, an
+  untrusted server, oversized requests and the real service.
 - Soak workflow (`soak.yml`): shipped configuration with a real Mihomo TUN, 30 min idle
   and 60 min with a fault every minute, for evidence TTL 5 s and 2 s.
 

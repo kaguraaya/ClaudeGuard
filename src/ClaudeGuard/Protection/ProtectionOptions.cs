@@ -44,6 +44,12 @@ public sealed class ProtectionOptions
     /// </summary>
     public bool BlockInbound { get; set; }
 
+    /// <summary>
+    /// Local control pipe for the tray and CLI (status, early re-check; rule-check changes
+    /// for elevated administrators only). Local, authenticated callers only.
+    /// </summary>
+    public bool ControlPipe { get; set; } = true;
+
     public LoopbackSettings Loopback { get; set; } = new();
 
     public bool UsesLegacyBackend => string.Equals(Backend, "Legacy", StringComparison.OrdinalIgnoreCase);

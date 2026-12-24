@@ -69,6 +69,7 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
     "ProxyCoreExecutables": [ "C:\\...\\verge-mihomo.exe" ]  // ...owned only by this core
   },
   "BlockInbound": false,                   // also refuse inbound connections except loopback (below)
+  "ControlPipe": true,                     // local control pipe for the tray and CLI (below)
   "StabilityWindowMs": 1500,
   "WatchdogSeconds": 60,
   "Loopback": { "Mode": "Strict", "AllowedPorts": [], "AllowedPrograms": [] }
@@ -189,6 +190,27 @@ connections in the list): a verification takes about 55 KB of short-lived alloca
 5.5 ms of CPU with the check off, and about 102 KB and 9–10 ms with it on. That is about
 +47 KB and +4 ms per check, or about 3 s of CPU per hour at the default 5 s interval. The
 cost grows with the number of open connections the core reports.
+
+**Control pipe (v0.3, `"ControlPipe": true`).** The tray and the command line talk to
+the running service over a local named pipe, `\\.\pipe\ClaudeGuard.Control.v1`. Any
+signed-in local user can read the live status (`ClaudeGuard.exe --control status`) and ask
+for an early re-check (`--control recheck`, at most once every 2 s). Turning the rule check
+on or off, or lifting its block, works only for an elevated administrator. The service
+decides this from the caller's Windows token, not from anything in the request, and turning
+the check on also requires the client to confirm that the risk notice was shown.
+
+- **Local only.** Connections from the network are refused by the pipe's access list.
+- **The name cannot be taken over.** A program that already holds the pipe name stops the
+  pipe from starting, and the status says so.
+- **The client checks the server.** It sends nothing until it has confirmed that the
+  process serving the pipe is the ClaudeGuard service, by the process ID Windows' Service
+  Control Manager reports.
+- **Bounded requests.** One request per connection, at most 4 KB, answered within 2 s.
+- **No idle cost.** While nobody is connected it uses no thread or timer.
+- **Audited.** Every change made through the pipe is logged with the account that made it.
+
+`--rule-check` still writes its setting directly, so it works while the service is
+stopped, and then asks the running service to apply it at once.
 
 ## Comparison experiment (v0.2)
 

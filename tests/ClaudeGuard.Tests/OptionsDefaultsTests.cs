@@ -87,6 +87,15 @@ public class OptionsDefaultsTests
     }
 
     [Fact]
+    public void ControlPipe_IsOnInCodeAndShippedConfiguration()
+    {
+        Assert.True(new ClaudeGuard.Protection.ProtectionOptions().ControlPipe);
+        var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+        Assert.True(doc.RootElement.GetProperty("Protection").GetProperty("ControlPipe").GetBoolean());
+    }
+
+    [Fact]
     public void InboundBlock_IsOffUntilListenersAreInventoried()
     {
         Assert.False(new ClaudeGuard.Protection.ProtectionOptions().BlockInbound);

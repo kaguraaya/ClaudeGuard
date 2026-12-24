@@ -36,7 +36,20 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
 if (args.Contains("--rule-check", StringComparer.OrdinalIgnoreCase))
 {
     // Optional rule-level DIRECT check: shows the trade-offs and asks before turning it on.
-    return ClaudeGuard.Protection.RuleCheckCli.Run(args, Console.In, Console.Out, () => DateTime.UtcNow);
+    var ruleCheckExit = ClaudeGuard.Protection.RuleCheckCli.Run(args, Console.In, Console.Out, () => DateTime.UtcNow);
+    var ruleCheckVerb = args.SkipWhile(a => !string.Equals(a, "--rule-check", StringComparison.OrdinalIgnoreCase)).Skip(1).FirstOrDefault()?.ToLowerInvariant();
+    if (ruleCheckExit == 0 && ruleCheckVerb is "off" or "warn" or "block" or "retry" && await ClaudeGuard.Control.ControlCli.NudgeAsync())
+    {
+        Console.WriteLine("The running service was asked to apply it now.");
+    }
+
+    return ruleCheckExit;
+}
+
+if (args.Contains("--control", StringComparer.OrdinalIgnoreCase))
+{
+    // Live status / early re-check through the service's control pipe (no change to protection).
+    return await ClaudeGuard.Control.ControlCli.RunAsync(args, Console.Out);
 }
 
 if (args.Contains("--check-rules", StringComparer.OrdinalIgnoreCase))

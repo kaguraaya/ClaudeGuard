@@ -63,6 +63,35 @@ TTL.
   is unblocked at the next start; last start / clean stop times.
 - `status.json`: compatibility snapshot for the inherited tray (until it is rewritten).
 
+## Control pipe (`Protection:ControlPipe`, default on)
+
+`\\.\pipe\ClaudeGuard.Control.v1`, served by the service (`Control/ControlServer.cs`).
+
+- **Access list.** Deny NETWORK. SYSTEM and Administrators have full control. Authenticated
+  users get read/write but not the right to create instances.
+- **Instances.** The first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; if the
+  name is held, the server does not start and a status note says so. Up to 4 instances,
+  and one always listens, so the name never becomes free while the service runs. At most
+  3 requests are handled at a time.
+- **Exchange.** One UTF-8 JSON line each way, request at most 4 KB, 2 s in total. The
+  server closes the handle rather than calling `DisconnectNamedPipe`, which would discard
+  unread data.
+- **Caller.** Its PID comes from `GetNamedPipeClientProcessId`. `RunAsClient` gives the
+  token: the client connects at identification level, so the server can query the token
+  but not use it. Administrator means the token is in BUILTIN\Administrators;
+  `CheckTokenMembership` is false for a UAC-filtered token. A caller that cannot be
+  identified counts as not an administrator.
+- **Operations.**
+  - `status`: the same whitelisted document as `protection-status.json`, built only when
+    asked.
+  - `recheck`: re-verify now, honoured at most once every 2 s, through its own trigger so
+    it cannot delay network-event re-checks.
+  - `rule-check` (`mode`; `riskAccepted` needed for warn/block) and `rule-check-retry`:
+    administrators only, logged as warnings with the account.
+- **Client** (`ControlClient`). It looks up the service PID with `QueryServiceStatusEx`
+  and compares it with `GetNamedPipeServerProcessId` before sending, so a squatting server
+  receives nothing.
+
 ## Path verification
 
 `Protection:Path:Source` picks the verifier on every verification (no restart needed).

@@ -77,6 +77,57 @@ public sealed class NonAdminTamperTests : IDisposable
         Assert.False(Environment2.Tcp(echo.EndPoint).Ok);
     }
 
+    [Fact]
+    public void StandardUser_CanReadControlStatus_ButCannotChangeTheRuleCheck()
+    {
+        var changes = new List<string>();
+        var handler = new ClaudeGuard.Control.ControlHandler(
+            status: () => new { state = "Blocked" },
+            recheck: () => { },
+            setRuleCheck: m => changes.Add(m.ToString()),
+            requestRetry: () => changes.Add("retry"),
+            utcNow: () => DateTime.UtcNow,
+            audit: _ => { });
+        var name = "ClaudeGuard.Control.test-" + Guid.NewGuid().ToString("N");
+        using var server = ClaudeGuard.Control.ControlServer.TryStart(handler, _ => { }, out var problem, name);
+        Assert.True(server is not null, problem);
+
+        var status = RunProbeAsStandardUser("pipe", name, """{"op":"status"}""");
+        var change = RunProbeAsStandardUser("pipe", name, """{"op":"rule-check","mode":"off"}""");
+        var retry = RunProbeAsStandardUser("pipe", name, """{"op":"rule-check-retry"}""");
+        Environment2.Observe(nameof(StandardUser_CanReadControlStatus_ButCannotChangeTheRuleCheck), "responses", new { status, change, retry });
+
+        Assert.Contains("\"ok\":true", status);
+        Assert.Contains("Blocked", status);
+        Assert.Contains("\"error\":\"denied\"", change);
+        Assert.Contains("\"error\":\"denied\"", retry);
+        Assert.Empty(changes);
+    }
+
+    private string RunProbeAsStandardUser(params string[] args)
+    {
+        var psi = new ProcessStartInfo(Environment2.ProbePath)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UserName = UserName,
+            Password = ToSecure(_password),
+            LoadUserProfile = false,
+            WorkingDirectory = Path.GetDirectoryName(Environment2.ProbePath)!,
+        };
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        Assert.True(p.WaitForExit(60_000), "pipe probe hung");
+        return (stdout.Result + stderr.Result).Trim();
+    }
+
     private Dictionary<string, uint> RunAsStandardUser(params string[] args)
     {
         var psi = new ProcessStartInfo(Environment2.ProbePath)

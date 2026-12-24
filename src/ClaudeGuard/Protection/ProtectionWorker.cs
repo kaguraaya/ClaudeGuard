@@ -100,12 +100,18 @@ public sealed class ProtectionWorker : BackgroundService
         controllerRef = controller;
         controller.Changed += s =>
         {
-            Publish(s, [.. notes, .. DiscoveryNotes(monitor, registry)]);
+            IReadOnlyList<string> published = [.. notes, .. DiscoveryNotes(monitor, registry)];
+            _latest = new LatestStatus(s, published);
+            Publish(s, published);
             owners.Watch(s.Evidence.Owners);
             expiry.Schedule(s.Evidence.ExpiresUtc);
         };
 
         await controller.StartAsync(stoppingToken).ConfigureAwait(false);
+
+        // Control pipe for the tray / CLI: the status document is built only when asked.
+        using var controlRecheck = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("control request", stoppingToken));
+        using var control = options.ControlPipe ? StartControl(controlRecheck, notes) : null;
         ProtectionFiles.WriteJournal(new Journal { ProtectedApps = [.. registry.Current, .. registry.Lingering], Sources = new(registry.Sources()), LastStartUtc = DateTime.UtcNow });
 
         using var watcherEngine = WfpEngine.Open($"{_keys.DisplayName} watcher", dynamic: false);
@@ -248,6 +254,29 @@ public sealed class ProtectionWorker : BackgroundService
             var n = enforcement.RemoveAppBlock(removed);
             _logger.LogInformation("Protected app removed from configuration, {Count} block filter(s) deleted: {App}", n, removed);
         }
+    }
+
+    private sealed record LatestStatus(ProtectionStatus Status, IReadOnlyList<string> Notes);
+
+    private volatile LatestStatus? _latest;
+
+    private ClaudeGuard.Control.ControlServer? StartControl(Debouncer recheck, List<string> notes)
+    {
+        var handler = new ClaudeGuard.Control.ControlHandler(
+            status: () => _latest is { } l ? ProtectionFiles.StatusDocument(l.Status, l.Notes) : null,
+            recheck: recheck.Signal,
+            setRuleCheck: mode => UserSettings.Set(UserSettings.RuleCheckKey, mode.ToString(), DateTime.UtcNow),
+            requestRetry: ClaudeGuard.Adapters.RuleCheckRetry.Request,
+            utcNow: () => DateTime.UtcNow,
+            audit: m => _logger.LogWarning("Control: {Change}", m));
+        var server = ClaudeGuard.Control.ControlServer.TryStart(handler, m => _logger.LogWarning("{Message}", m), out var problem);
+        if (server is null)
+        {
+            notes.Add($"Control pipe off: {problem}. The tray cannot read live status; the status file still works.");
+            _logger.LogWarning("Control pipe not started: {Problem}", problem);
+        }
+
+        return server;
     }
 
     private string _lastPublished = string.Empty;

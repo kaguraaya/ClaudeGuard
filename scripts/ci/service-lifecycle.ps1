@@ -166,6 +166,13 @@ try {
     }
     & $Exe --status | Out-Null
     Check "--status reports all apps blocked (exit 0)" ($LASTEXITCODE -eq 0) $LASTEXITCODE
+    $live = (& $Exe --control status) -join "`n"
+    $liveOk = $LASTEXITCODE -eq 0
+    $liveState = if ($liveOk) { ($live | ConvertFrom-Json).status.state } else { $null }
+    $results.controlStatusState = $liveState
+    Check "control pipe: live status from the service (pipe server checked against the SCM's PID)" ($liveOk -and $liveState -eq "PathPermitted") $live
+    & $Exe --control recheck | Out-Null
+    Check "control pipe: early re-check accepted" ($LASTEXITCODE -eq 0) $LASTEXITCODE
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 
@@ -213,6 +220,8 @@ try {
     Check "service stopped: protected app blocked" (-not $s.ok) $s
     & $Exe --status | Out-Null
     Check "service stopped: blocks in force (--status exit 0)" ($LASTEXITCODE -eq 0) $LASTEXITCODE
+    & $Exe --control status | Out-Null
+    Check "service stopped: control pipe gone (--control exit 3)" ($LASTEXITCODE -eq 3) $LASTEXITCODE
 
     # --- Uninstall ---------------------------------------------------------------------
     $results.wfpBeforeUninstall = ClaudeGuard-WfpObjects $Work

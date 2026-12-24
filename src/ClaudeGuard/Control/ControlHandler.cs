@@ -1,0 +1,165 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClaudeGuard.Adapters;
+
+namespace ClaudeGuard.Control;
+
+/// <summary>
+/// The local control channel between the service and the tray / CLI (named pipe
+/// <see cref="PipeName"/>). Fixed requests only, one per connection, one JSON line each way.
+/// Anyone who may connect (local, authenticated) can read the status and ask for an early
+/// re-check; changing the rule check or lifting its block needs an elevated administrator,
+/// decided from the caller's own token on the service side, never from the request.
+/// </summary>
+public static class ControlProtocol
+{
+    public const string PipeName = "ClaudeGuard.Control.v1";
+    public const int MaxRequestBytes = 4096;
+    public const int MaxResponseBytes = 1024 * 1024;
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(2);
+
+    public const string Status = "status";
+    public const string Recheck = "recheck";
+    public const string RuleCheck = "rule-check";
+    public const string RuleCheckRetry = "rule-check-retry";
+}
+
+/// <summary>Who sent a request, as the pipe server determined it (not as the client claims).</summary>
+public sealed record ControlCaller(bool IsAdministrator, string? User, int ProcessId);
+
+/// <summary>Turns one request into one response. No I/O of its own: the actions are given.</summary>
+public sealed class ControlHandler(
+    Func<object?> status,
+    Action recheck,
+    Action<RuleCheckMode> setRuleCheck,
+    Action requestRetry,
+    Func<DateTime> utcNow,
+    Action<string> audit)
+{
+    /// <summary>An early re-check is honoured at most this often (a local user cannot keep the service busy).</summary>
+    public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
+
+    private readonly Lock _gate = new();
+    private DateTime _lastRecheckUtc = DateTime.MinValue;
+
+    public JsonObject Handle(ReadOnlySpan<byte> request, ControlCaller caller)
+    {
+        string? op, mode;
+        bool riskAccepted;
+        try
+        {
+            var reader = new Utf8JsonReader(request, new JsonReaderOptions { MaxDepth = 4 });
+            using var doc = JsonDocument.ParseValue(ref reader);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return Error("bad-request", "the request must be a JSON object");
+            }
+
+            op = Text(root, "op");
+            mode = Text(root, "mode");
+            riskAccepted = root.TryGetProperty("riskAccepted", out var r) && r.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return Error("bad-request", "the request is not valid JSON");
+        }
+
+        switch (op)
+        {
+            case ControlProtocol.Status:
+                return Ok(new JsonObject { ["status"] = JsonSerializer.SerializeToNode(status()) });
+
+            case ControlProtocol.Recheck:
+                return Ok(new JsonObject { ["started"] = TryRecheck(force: false) });
+
+            case ControlProtocol.RuleCheck:
+            {
+                if (!caller.IsAdministrator)
+                {
+                    return Error("denied", "changing the rule check needs an elevated administrator");
+                }
+
+                RuleCheckMode parsed;
+                switch (mode?.ToLowerInvariant())
+                {
+                    case "off": parsed = RuleCheckMode.Off; break;
+                    case "warn": parsed = RuleCheckMode.Warn; break;
+                    case "block": parsed = RuleCheckMode.Block; break;
+                    default: return Error("bad-request", "mode must be off, warn or block");
+                }
+
+                if (parsed != RuleCheckMode.Off && !riskAccepted)
+                {
+                    return Error("risk-not-accepted", "show the rule check's risk notice and send riskAccepted: true");
+                }
+
+                try
+                {
+                    setRuleCheck(parsed);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Error("failed", $"could not store the setting ({ex.GetType().Name})");
+                }
+
+                audit($"rule check set to {parsed} by {caller.User ?? "?"} (pid {caller.ProcessId})");
+                TryRecheck(force: true);
+                return Ok(new JsonObject { ["ruleCheck"] = parsed.ToString() });
+            }
+
+            case ControlProtocol.RuleCheckRetry:
+            {
+                if (!caller.IsAdministrator)
+                {
+                    return Error("denied", "lifting a rule-check block needs an elevated administrator");
+                }
+
+                try
+                {
+                    requestRetry();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Error("failed", $"could not set the retry marker ({ex.GetType().Name})");
+                }
+
+                audit($"rule-check retry requested by {caller.User ?? "?"} (pid {caller.ProcessId})");
+                TryRecheck(force: true);
+                return Ok([]);
+            }
+
+            default:
+                return Error("unknown-op", "op must be status, recheck, rule-check or rule-check-retry");
+        }
+    }
+
+    private bool TryRecheck(bool force)
+    {
+        lock (_gate)
+        {
+            var now = utcNow();
+            if (!force && now - _lastRecheckUtc < RecheckInterval)
+            {
+                return false;
+            }
+
+            _lastRecheckUtc = now;
+        }
+
+        recheck();
+        return true;
+    }
+
+    private static string? Text(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static JsonObject Ok(JsonObject body)
+    {
+        body["ok"] = true;
+        return body;
+    }
+
+    private static JsonObject Error(string code, string message) =>
+        new() { ["ok"] = false, ["error"] = code, ["message"] = message };
+}
