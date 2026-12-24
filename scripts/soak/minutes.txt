@@ -1,0 +1,2 @@
+idle=2
+churn=6

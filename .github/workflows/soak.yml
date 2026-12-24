@@ -1,0 +1,69 @@
+name: Soak
+
+# v0.3 long-run measurement: the service with its shipped configuration and a real Mihomo
+# TUN, 30 min idle then 60 min with a fault every minute, for two evidence TTLs.
+# Runs when the soak itself changes (durations from scripts/soak/minutes.txt), or by hand.
+on:
+  push:
+    branches: [feature/v0.1]
+    paths:
+      - "scripts/soak/**"
+      - ".github/workflows/soak.yml"
+  workflow_dispatch:
+    inputs:
+      idle_minutes:
+        description: Idle phase (minutes; empty = minutes.txt)
+        default: ""
+      churn_minutes:
+        description: Churn phase (minutes; empty = minutes.txt)
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  soak:
+    name: TTL ${{ matrix.ttl }} s
+    runs-on: windows-2025
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        ttl: [5, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build the test probe
+        run: dotnet build tests/ClaudeGuard.Wfp.IntegrationTests -c Release
+      - name: Soak
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $m = @{}; Get-Content scripts/soak/minutes.txt | ForEach-Object { $k, $v = $_.Split("="); if ($v) { $m[$k.Trim()] = [int]$v } }
+          $idle = if ("${{ inputs.idle_minutes }}") { [int]"${{ inputs.idle_minutes }}" } else { $m.idle }
+          $churn = if ("${{ inputs.churn_minutes }}") { [int]"${{ inputs.churn_minutes }}" } else { $m.churn }
+          ./scripts/soak/Invoke-Soak.ps1 -TtlSeconds ${{ matrix.ttl }} -IdleMinutes $idle -ChurnMinutes $churn `
+            -ProbeDir tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe -OutDir TestResults/soak
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: ./scripts/soak/Write-SoakSummary.ps1 -InDir TestResults/soak
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak-ttl${{ matrix.ttl }}
+          path: TestResults/soak
+          if-no-files-found: warn
