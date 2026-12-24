@@ -38,6 +38,12 @@
 //   relay <listenPort> <ip> <port> TCP relay: listen on 127.0.0.1 (0 = any), print the port,
 //                                  connect each client to <ip>:<port> and copy both ways
 //                                  (a stand-in for a local forwarder such as ssh -L)
+//   connect-hold <proxyPort> <holdMs> <ip:port>...
+//                                  open one HTTP CONNECT tunnel per target through the proxy
+//                                  on 127.0.0.1:<proxyPort>, check each with a 4-byte echo,
+//                                  print one line per tunnel, then keep them open for holdMs
+//                                  (so the proxy core lists them; used by the rule-check
+//                                  compatibility test)
 //
 // Output is one JSON object per line: {"op":..,"ok":..,"socketError":..,"ms":..}.
 // socketError is the WinSock error name (e.g. AccessDenied when WFP blocks a connect).
@@ -244,6 +250,73 @@ if (args.Length == 4 && args[0] == "relay")
             }
         });
     }
+}
+
+if (args.Length >= 4 && args[0] == "connect-hold" && ushort.TryParse(args[1], out var proxyPort) && int.TryParse(args[2], out var holdMs))
+{
+    var tunnels = new List<TcpClient>();
+    var failed = 0;
+    foreach (var target in args.Skip(3))
+    {
+        var sw = Stopwatch.StartNew();
+        var client = new TcpClient();
+        try
+        {
+            using var cts = new CancellationTokenSource(5000);
+            await client.ConnectAsync(IPAddress.Loopback, proxyPort, cts.Token);
+            var stream = client.GetStream();
+            var request = System.Text.Encoding.ASCII.GetBytes($"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+            await stream.WriteAsync(request, cts.Token);
+            // Read the response head byte by byte up to the blank line (nothing after it is ours).
+            var head = new System.Text.StringBuilder();
+            var one = new byte[1];
+            while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && head.Length < 4096)
+            {
+                if (await stream.ReadAsync(one, cts.Token) == 0)
+                {
+                    throw new IOException("proxy closed the connection");
+                }
+
+                head.Append((char)one[0]);
+            }
+
+            if (!head.ToString().StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && !head.ToString().StartsWith("HTTP/1.0 200", StringComparison.Ordinal))
+            {
+                throw new IOException("proxy answered " + head.ToString().Split('\r')[0]);
+            }
+
+            await stream.WriteAsync(new byte[] { 0xC0, 0xDE, 0x00, 0x02 }, cts.Token);
+            var echo = new byte[4];
+            var read = 0;
+            while (read < 4)
+            {
+                var n = await stream.ReadAsync(echo.AsMemory(read), cts.Token);
+                if (n == 0)
+                {
+                    throw new IOException("tunnel closed before the echo");
+                }
+
+                read += n;
+            }
+
+            tunnels.Add(client);
+            Console.WriteLine($"{{\"op\":\"connect-hold\",\"target\":\"{target}\",\"ok\":true,\"local\":\"{client.Client.LocalEndPoint}\",\"ms\":{sw.ElapsedMilliseconds}}}");
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            client.Dispose();
+            Console.WriteLine($"{{\"op\":\"connect-hold\",\"target\":\"{target}\",\"ok\":false,\"socketError\":\"{ErrorName(ex)}\",\"detail\":{System.Text.Json.JsonSerializer.Serialize(ex.Message)},\"ms\":{sw.ElapsedMilliseconds}}}");
+        }
+
+        Console.Out.Flush();
+    }
+
+    Console.WriteLine($"{{\"op\":\"holding\",\"ok\":{(failed == 0 ? "true" : "false")},\"tunnels\":{tunnels.Count}}}");
+    Console.Out.Flush();
+    await Task.Delay(holdMs);
+    tunnels.ForEach(c => c.Dispose());
+    return failed == 0 ? 0 : 1;
 }
 
 if (args.Length < 3 || !IPAddress.TryParse(args[1], out var ip) || !ushort.TryParse(args[2], out var port))

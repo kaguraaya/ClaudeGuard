@@ -1,0 +1,71 @@
+name: Rule check compatibility
+
+# The optional rule check (Protection:Path:RuleCheck) reads the proxy core's /connections,
+# /proxies and /rules. This runs it against real Mihomo and sing-box releases, old to
+# latest, so a change in their API shows up here instead of on a user's machine.
+# Runs when the check or this test changes, weekly (to catch new "latest" releases), or by hand.
+on:
+  push:
+    branches: [feature/v0.1]
+    paths:
+      - "src/ClaudeGuard/Adapters/RuleCheck.cs"
+      - "src/ClaudeGuard/Adapters/ControllerClient.cs"
+      - "src/ClaudeGuard.Wfp/Loopback/ListenerTable.cs"
+      - "tools/ClaudeGuard.TestProbe/**"
+      - "scripts/compat/**"
+      - ".github/workflows/compat.yml"
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  compat:
+    name: ${{ matrix.kind }} ${{ matrix.tag }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: mihomo, tag: v1.16.0 }
+          - { kind: mihomo, tag: v1.18.0 }
+          - { kind: mihomo, tag: v1.19.0 }
+          - { kind: mihomo, tag: latest }
+          - { kind: sing-box, tag: v1.8.0 }
+          - { kind: sing-box, tag: v1.10.0 }
+          - { kind: sing-box, tag: v1.11.0 }
+          - { kind: sing-box, tag: v1.12.0 }
+          - { kind: sing-box, tag: latest }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build the test probe
+        run: dotnet build tests/ClaudeGuard.Wfp.IntegrationTests -c Release
+      - name: Rule check against ${{ matrix.kind }} ${{ matrix.tag }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/compat/Invoke-RuleCheckCompat.ps1 -Kind ${{ matrix.kind }} -Tag ${{ matrix.tag }} `
+            -ProbeDir tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe -OutDir TestResults/compat
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compat-${{ matrix.kind }}-${{ matrix.tag }}
+          path: TestResults/compat
+          if-no-files-found: warn
