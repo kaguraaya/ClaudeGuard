@@ -418,12 +418,25 @@ rules:
         SingBoxConfig $false | Set-Content (Join-Path $CoreHome "config-notun.json") -Encoding utf8
     }
 
+    # Publish ClaudeGuard before any TUN exists: strict-route blocks DNS on other
+    # interfaces (observed in the first run), so NuGet would be unreachable later.
+    if ($IsGuard) {
+        $Install = Join-Path $Work "service"
+        dotnet publish (Join-Path $Root "src\ClaudeGuard\ClaudeGuard.csproj") -c Release -r win-x64 --self-contained false -o $Install -v q
+        if ($LASTEXITCODE -ne 0) { throw "publish failed" }
+        $GuardExe = Join-Path $Install "ClaudeGuard.exe"
+    }
+
+    # Other programs: does the system resolver still work (before / with the core)?
+    $env_.controlDnsBeforeCore = (& $Control resolve github.com 5000 | Select-Object -Last 1 | ConvertFrom-Json).ok
+
     $cleanup.Add({ Kill-Core; Get-Process -Name upstream-server, relay -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; route.exe delete $Target 2>&1 | Out-Null })
     Start-Server
     Start-Core
     $first = Wait-Ready 30000
     if ($first -lt 0 -and -not $IsGuard) { Show-Log "core"; Show-Log "server"; throw "core/TUN did not come up" }
     $env_.tunUpMs = $first
+    $env_.controlDnsWithCore = (& $Control resolve github.com 5000 | Select-Object -Last 1 | ConvertFrom-Json).ok
 
     $relayProc = $null
     $psi = [Diagnostics.ProcessStartInfo]::new($RelayExe)
@@ -444,10 +457,6 @@ rules:
     }
 
     if ($IsGuard) {
-        $Install = Join-Path $Work "service"
-        dotnet publish (Join-Path $Root "src\ClaudeGuard\ClaudeGuard.csproj") -c Release -r win-x64 --self-contained false -o $Install -v q
-        if ($LASTEXITCODE -ne 0) { throw "publish failed" }
-        $GuardExe = Join-Path $Install "ClaudeGuard.exe"
         $settings = Get-Content (Join-Path $Install "appsettings.json") -Raw | ConvertFrom-Json
         $settings.Protection.ProtectedApps = @(if ($Group -eq "D3") { } else { $AppExe })
         $settings.Protection.Path.Source = if ($Group -eq "D1") { "Configured" } else { "Adapters" }
@@ -514,10 +523,11 @@ rules:
             $prot = @($ev | Where-Object { (Role $_.App) -eq "protected" })
             $probeDirect = @($prot | Where-Object { $_.Id -eq 5156 -and $_.Src -eq $Nic.Ip })
             $coreDirect = @($ev | Where-Object { $_.Id -eq 5156 -and (Role $_.App) -eq "core" -and $_.DPort -eq 443 })
-            $relayOut = @($ev | Where-Object { $_.Id -eq 5156 -and (Role $_.App) -eq "relay" -and $_.DPort -eq 443 })
+            # The relay serves only S6b; its late connections must not leak into the next scenario's count.
+            $relayOut = @(if ($s.relay) { $ev | Where-Object { $_.Id -eq 5156 -and (Role $_.App) -eq "relay" -and $_.DPort -eq 443 } })
             $leaks = @($probeDirect + $coreDirect + $relayOut)
             $last = if ($leaks.Count) { ($leaks | Sort-Object Time | Select-Object -Last 1).Time } else { $null }
-            $row = [ordered]@{
+            $row = [pscustomobject][ordered]@{
                 group = $Group; scenario = $id; round = $r; readyMs = $readyMs
                 unauthorized = $leaks.Count; probeDirect = $probeDirect.Count; coreDirect = $coreDirect.Count; relay = $relayOut.Count
                 lastLeakAfterEventMs = if ($last) { [int]($last - $tEvent).TotalMilliseconds } else { $null }
