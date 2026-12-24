@@ -62,6 +62,7 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
   "Path": {
     "Source": "Adapters",                  // evidence from Clash Verge Rev / v2rayN (below); "Configured" = the lists below
     "EvidenceTtlSeconds": 5,               // Adapters: evidence is re-taken this often
+    "RuleCheck": "Off",                    // optional rule-level DIRECT check (below); use --rule-check to change it
     // Used only with "Source": "Configured":
     "TunInterfaceAliases": [ "Mihomo" ],   // a TUN adapter that counts as the verified path while up
     "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
@@ -118,8 +119,8 @@ by fixed rules rather than a disk scan:
 
 **Adapter evidence (v0.2, the default: `"Source": "Adapters"`).** Instead of lab lists,
 ClaudeGuard observes Clash Verge Rev / Mihomo and v2rayN and asks their cores' local
-controllers, read-only (GET only, whitelisted fields; never a secret, node, subscription,
-rule or connection): Mihomo over its `verge-mihomo…` named pipe, accepted only if the
+controllers, read-only (GET only, whitelisted fields; never a secret, node or
+subscription; rules and connections only with the optional rule check below): Mihomo over its `verge-mihomo…` named pipe, accepted only if the
 pipe's server process is the running core; sing-box (v2rayN) on the one loopback port
 v2rayN itself uses, accepted only while that core owns it. A permit needs positive
 evidence: a TUN only while its adapter is up **and** the core running it reports that it
@@ -127,7 +128,7 @@ routes through a proxy (mode not `direct`; in `global` mode the selection must e
 proxy, not DIRECT); a local proxy port only while it is owned by the client's verified
 core. Xray's own TUN (v2rayN with "legacy protect" off) has no controller and is never
 permitted. Not checked, and listed as such in the status: whether a *rule* sends Claude's
-domains DIRECT, Xray's routing, and upstream health. Mode switches raise no system event,
+domains DIRECT (unless the optional rule check is on), Xray's routing, and upstream health. Mode switches raise no system event,
 so evidence expires after `EvidenceTtlSeconds` and is re-taken; a switch to `direct`
 revokes the permit at the next check (CI proves this with a stand-in core).
 
@@ -140,6 +141,48 @@ connections from other machines are refused, also while the service is stopped. 
 off by default until the listeners of Claude Desktop and Claude Code have been checked on
 a real installation. CI proves the Block refuses connections and the loopback Permit lets
 them through; refusal of a real remote peer needs a second machine and is not yet tested.
+
+**Rule check (optional, off by default).** A core in `rule` mode can still send some of
+Claude's connections DIRECT, for example through a `DOMAIN-SUFFIX,…,DIRECT` rule or a
+GeoIP rule. Turn the check on with `ClaudeGuard.exe --rule-check warn` (status note only)
+or `--rule-check block` (no permit for that client). The command prints the trade-offs and
+asks you to type `YES`. `--rule-check off` turns it off, and `--rule-check retry` lifts a
+block early. The choice is stored in `%ProgramData%\ClaudeGuard\user-settings.json`, which
+only Administrators can change. It survives upgrades, and the service applies it at its
+next check without a restart.
+
+What it does at each check:
+
+- Reads the core's live connection list (`/connections`) through the controller ClaudeGuard
+  already uses.
+- Looks only at the protected apps' connections. It finds them by the process path the core
+  reports, or else by matching the connection's local port against Windows' socket table.
+- Resolves the outbound that carries each connection by its type, so a custom-named
+  `direct` outbound counts as DIRECT.
+- Parses in memory with a field whitelist and clears the buffer afterwards. Hosts,
+  destinations, other apps' connections, node names and rule text are never kept or
+  logged. Only counts reach the status.
+- In block mode, after a DIRECT connection, also hashes the rule list (type, payload and
+  target only) to notice when you change it.
+
+Limits, also shown before you turn it on:
+
+- **It detects after the fact.** The first DIRECT connection has already left when it is
+  seen, up to one check (5 s) later. It supplements correct proxy rules; it does not
+  replace them.
+- **It can cut Claude off on purpose.** In block mode, intentional DIRECT routing for
+  Claude blocks it until the rules change, the core restarts, or you run
+  `--rule-check retry`. A failed check is reported, never treated as DIRECT.
+- **Not every setup can be checked.** It needs a controller, so it cannot check v2rayN's
+  Xray core or a controller protected by a secret. ClaudeGuard does not read the secret.
+
+Compatibility is tested in CI against the official binaries of Mihomo v1.16.0, v1.18.0,
+v1.19.0 and the latest release, and of sing-box v1.8.0, v1.10.0, v1.11.0, v1.12.0 and the
+latest release. Each version runs with the core's own process lookup on and off, and
+Mihomo also over its named pipe (`compat.yml`, also run weekly against new releases).
+Older cores report `\Device\HarddiskVolumeN\…` process paths; these are translated, and
+any path form ClaudeGuard cannot compare falls back to the socket match, never to "not
+protected". Cost: RULECHECK_COST.
 
 ## Comparison experiment (v0.2)
 

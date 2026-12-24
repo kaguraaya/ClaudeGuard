@@ -34,25 +34,26 @@ public class SystemTablesTests
     [Fact]
     public void ReadAdapters_MatchesNetworkInterface()
     {
-        var ours = SystemTables.ReadAdapters();
-        Assert.NotNull(ours);
+        // The framework's view as the verifier used it before: every interface whose IPv4 or
+        // IPv6 properties can be read (hidden ones included).
+        var framework = new List<(string, bool, uint)>();
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            uint index;
             try
             {
                 var props = ni.GetIPProperties();
-                index = (uint)(ni.Supports(NetworkInterfaceComponent.IPv4) ? props.GetIPv4Properties().Index : props.GetIPv6Properties().Index);
+                var index = (uint)(ni.Supports(NetworkInterfaceComponent.IPv4) ? props.GetIPv4Properties().Index : props.GetIPv6Properties().Index);
+                framework.Add((ni.Name, ni.OperationalStatus == OperationalStatus.Up, index));
             }
             catch (NetworkInformationException)
             {
-                continue;
             }
-
-            Assert.Contains((ni.Name, ni.OperationalStatus == OperationalStatus.Up, index), ours!);
         }
 
-        Assert.Equal(NetworkInterface.GetAllNetworkInterfaces().Length, ours!.Count);
+        var ours = SystemTables.ReadAdapters();
+        Assert.NotNull(ours);
+        Environment2.Observe(nameof(SystemTablesTests), "adapters", new { framework = framework.Count, ours = ours!.Count });
+        Assert.Equal(framework.OrderBy(f => f.Item3).ThenBy(f => f.Item1), ours.OrderBy(o => o.IfIndex).ThenBy(o => o.Alias));
     }
 
     [Fact]

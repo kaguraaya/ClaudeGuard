@@ -63,8 +63,8 @@ public static unsafe partial class SystemTables
     }
 
     /// <summary>
-    /// Every network adapter as <c>NetworkInterface.GetAllNetworkInterfaces</c> lists them
-    /// (one <c>GetAdaptersAddresses</c> call): friendly name (alias), operational status up,
+    /// Every network adapter with IPv4 or IPv6 enabled, as <c>NetworkInterface.GetAllNetworkInterfaces</c>
+    /// lists them, hidden ones included (one <c>GetAdaptersAddresses</c> call): friendly name (alias), operational status up,
     /// and the interface index (the IPv4 index if IPv4 is enabled, else the IPv6 index, as
     /// <c>GetIPv4Properties().Index</c> / <c>GetIPv6Properties().Index</c> give). Null on failure.
     /// </summary>
@@ -75,8 +75,9 @@ public static unsafe partial class SystemTables
             return null;
         }
 
-        // Skip unicast, anycast, multicast and DNS server lists: only the adapter rows are read.
-        const uint flags = 0x1 | 0x2 | 0x4 | 0x8;
+        // Skip unicast, anycast, multicast and DNS server lists (only the adapter rows are
+        // read); include hidden interfaces, as the framework does (GAA_FLAG_INCLUDE_ALL_INTERFACES).
+        const uint flags = 0x1 | 0x2 | 0x4 | 0x8 | 0x100;
         var size = 16u * 1024;
         for (var attempt = 0; attempt < 4; attempt++)
         {
@@ -102,6 +103,11 @@ public static unsafe partial class SystemTables
                 var result = new List<(string, bool, uint)>();
                 for (var a = (AdapterAddresses*)buffer; a != null; a = a->Next)
                 {
+                    if ((a->Flags & (Ipv4Enabled | Ipv6Enabled)) == 0)
+                    {
+                        continue; // no IP at all: the framework's GetIPv4/IPv6Properties fail for these
+                    }
+
                     var alias = a->FriendlyName == null ? string.Empty : new string(a->FriendlyName);
                     var index = (a->Flags & Ipv4Enabled) != 0 ? a->IfIndex : a->Ipv6IfIndex;
                     result.Add((alias, a->OperStatus == IfOperStatusUp, index));
@@ -122,6 +128,7 @@ public static unsafe partial class SystemTables
     private const uint ErrorBufferOverflow = 111;
     private const uint ErrorNoData = 232;
     private const uint Ipv4Enabled = 0x80;
+    private const uint Ipv6Enabled = 0x100;
     private const int IfOperStatusUp = 1;
 
     [StructLayout(LayoutKind.Sequential)]

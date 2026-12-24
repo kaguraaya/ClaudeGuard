@@ -55,7 +55,10 @@ TTL.
 
 - `protection-status.json`: state, reason, generation, evidence description, queried
   enforcement (per app: v4/v6 blocked), problems. Field whitelist only: no connection data,
-  proxy configuration or credentials.
+  proxy configuration or credentials (the optional rule check adds counts only).
+- `user-settings.json`: choices made through ClaudeGuard itself (`--rule-check`), kept
+  across upgrades; read only if just SYSTEM/Administrators can change it.
+- `rule-check-retry`: marker whose time releases a rule-check block (`--rule-check retry`).
 - `journal.json`: apps blocked at the last start, so an app removed from the configuration
   is unblocked at the next start; last start / clean stop times.
 - `status.json`: compatibility snapshot for the inherited tray (until it is rewritten).
@@ -99,7 +102,38 @@ upstream. Empty configuration = no path = protected apps stay blocked.
    the status file and the log at most once a minute.
 
 Not checked (stated in the status notes, never assumed): rule-level DIRECT for Claude's
-domains (rules are not read), Xray's routing, upstream health.
+domains (unless the optional rule check is on), Xray's routing, upstream health.
+
+### Rule check (optional, `Protection:Path:RuleCheck`, default `Off`)
+
+The user's choice is read from `user-settings.json` (written by `--rule-check`, ignored
+unless only SYSTEM/Administrators can change it), else from appsettings.json.
+
+- Runs only when the controller answered and the core routes through a proxy, on the same
+  pipe or loopback connection that is already verified.
+- `/connections` is read into a pooled buffer (cap 16 MB) and parsed with `Utf8JsonReader`.
+  Per connection only `metadata.processPath`, `sourceIP`, `sourcePort`, `network` and
+  `chains[0]` are read. `chains[0]` is the outbound that carries the connection in both
+  Mihomo (groups are appended after it) and sing-box (chain reversed). The buffer is
+  cleared afterwards.
+- Attribution: a Win32 process path from the core is authoritative. A
+  `\Device\HarddiskVolumeN\…` path (older Mihomo and sing-box,
+  `QueryFullProcessImageNameW` flag 1) is translated with `QueryDosDevice`. Anything
+  else, or no path, falls back to the local socket: `(sourceIP, sourcePort, tcp/udp)` is
+  looked up in the TCP/UDP owner-PID tables (read once per check, only if needed) and that
+  PID's image path is compared with the protected paths.
+- Each distinct carrier of a protected connection is resolved once with `/proxies/{name}`:
+  `Direct`/`Compatible`/`Pass` counts as DIRECT; `Selector`/`URLTest`/`Fallback` (a group
+  as leaf), `Reject` or anything unknown counts as unknown, never as proxied.
+- Results are counts only: examined, protected, by path, by socket, DIRECT, proxied,
+  unknown, a rules fingerprint and the problem. They go to the status notes.
+- `Warn`: a note. `Block`: `Decide` gives the client no permit, and the client is latched
+  with the core's pid and start time and the rules fingerprint (`/rules`: SHA-256 over
+  type, payload and target only). The latch is released when the core restarts, the
+  fingerprint changes, or the retry marker (`--rule-check retry`) is newer than the latch,
+  and only if the release check itself sees no DIRECT connection. A failed check neither
+  blocks nor releases.
+- Xray has no controller: it is reported as not checkable.
 
 ## Inbound blocking (optional, D-026)
 

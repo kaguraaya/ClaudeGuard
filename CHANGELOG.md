@@ -21,6 +21,19 @@ at 0.1.0; entries below this one are the upstream project's history.
   follows the CPU cache size: in CI the service grew from ~18 MB to 31 MB on one runner type
   and to ~96 MB on another, while the live managed heap stayed under 2 MB; with the budget
   it stays ~19 MB. `--status`/status file report the runtime footprint (`runtime` block).
+- Optional rule-level DIRECT check (`Protection:Path:RuleCheck`: `Off` by default, `Warn`,
+  `Block`), turned on with `ClaudeGuard.exe --rule-check warn|block`. The command shows
+  what it reads and its limits and needs `YES`; the choice is kept in an admin-only
+  `user-settings.json` that survives upgrades. It reads the core's `/connections` through
+  the already verified controller and looks only at protected apps' connections
+  (whitelisted fields, counts only). Block mode withholds the permit until the rules
+  change, the core restarts or `--rule-check retry`. `--check-rules` runs it once for
+  diagnostics. Compatibility CI (`compat.yml`) covers Mihomo v1.16.0 to the latest release
+  and sing-box v1.8.0 to the latest release, with process lookup on and off.
+- Cheaper verification: the process list comes from a Toolhelp snapshot instead of
+  `Process.GetProcesses`, file versions are cached per running core, and adapters come
+  from one `GetAdaptersAddresses` call. `--measure-alloc` reports bytes and CPU per stage.
+  ALLOC_RESULT
 - Soak workflow (`soak.yml`): shipped configuration with a real Mihomo TUN, 30 min idle
   and 60 min with a fault every minute, for evidence TTL 5 s and 2 s.
 
