@@ -411,7 +411,7 @@ rules:
         }
     }
     $result.churn.recovery = $byFault
-    $result.serviceRestarts = @(@($idle) + @($churn) | Select-Object -ExpandProperty pid -Unique).Count - 1
+    $result.serviceRestarts = @(@($idle) + @($churn) | ForEach-Object { $_.pid } | Select-Object -Unique).Count - 1
 }
 catch {
     $failures.Add("script error: $_ at $($_.InvocationInfo.PositionMessage)")

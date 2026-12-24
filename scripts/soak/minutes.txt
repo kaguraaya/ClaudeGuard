@@ -1,2 +1,2 @@
-idle=2
-churn=6
+idle=30
+churn=60
