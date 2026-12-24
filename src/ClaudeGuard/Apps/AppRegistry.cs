@@ -64,6 +64,32 @@ public sealed class AppRegistry
         }
     }
 
+    /// <summary>
+    /// Why each path is protected, for <c>--status</c>: "configured", the discovery rule and
+    /// identity evidence (e.g. "DesktopMsix, PackageFolder"), or the grace period of a path
+    /// whose file is gone.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Sources()
+    {
+        lock (_gate)
+        {
+            var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var path in Volatile.Read(ref _current))
+            {
+                result[path] = _configured.Contains(path) ? "configured"
+                    : _discovered.TryGetValue(path, out var app) ? $"discovered: {app.Kind}, {app.Evidence}"
+                    : "discovered";
+            }
+
+            foreach (var (path, since) in _gone)
+            {
+                result[path] = $"file gone since {since:u}; block kept until {since + GoneGrace:u}";
+            }
+
+            return result;
+        }
+    }
+
     /// <summary>Registers paths from an earlier run (journal) whose files are gone, so their Blocks get the grace period too.</summary>
     public void Remember(IEnumerable<string> previouslyProtected)
     {

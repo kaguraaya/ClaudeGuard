@@ -63,6 +63,9 @@ at 0.1.0; entries below this one are the upstream project's history.
   event), and, with adapter evidence, a controller that answers but refuses is asked again
   every TTL, so Claude gets its path back within one TTL after switching from mode direct
   back to rule.
+- `--status` lists why each app is protected (`sources`: configured, the discovery rule
+  and its identity evidence, or the grace period of an executable whose file is gone), as
+  the service recorded it in its journal.
 - `scripts/experiment`: the comparison experiment (private plan 11) on disposable Windows
   runners: real Mihomo / sing-box cores, TUN alone, Windows Firewall, and ClaudeGuard
   variants, twelve failure scenarios, WFP audit events cross-checked with pktmon. The test

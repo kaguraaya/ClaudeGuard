@@ -96,6 +96,9 @@ public sealed class Journal
     /// <summary>Apps blocked at the last start (normalised paths).</summary>
     public List<string> ProtectedApps { get; set; } = [];
 
+    /// <summary>Why each app is protected (configured / discovery rule and evidence / grace period).</summary>
+    public Dictionary<string, string> Sources { get; set; } = [];
+
     public DateTime? LastStartUtc { get; set; }
 
     public DateTime? LastCleanStopUtc { get; set; }

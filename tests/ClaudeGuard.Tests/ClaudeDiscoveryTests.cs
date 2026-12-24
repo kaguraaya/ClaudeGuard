@@ -287,6 +287,22 @@ public class AppRegistryTests
     }
 
     [Fact]
+    public void Sources_SayWhyEachPathIsProtected()
+    {
+        var disk = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Configured, @"C:\a\claude.exe" };
+        var clock = new Clock();
+        var r = new AppRegistry([Configured], disk.Contains, () => clock.Now);
+        r.Update(Scan(@"C:\a\claude.exe"), []);
+        var s = r.Sources();
+        Assert.Equal("configured", s[N(Configured)]);
+        Assert.StartsWith("discovered: ", s[N(@"C:\a\claude.exe")], StringComparison.Ordinal);
+
+        disk.Remove(@"C:\a\claude.exe");
+        r.Update(Scan(), []);
+        Assert.StartsWith("file gone since ", r.Sources()[N(@"C:\a\claude.exe")], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Remembered_GoneAppsFromTheJournal_GetTheGracePeriod_ConfiguredNever()
     {
         var clock = new Clock();

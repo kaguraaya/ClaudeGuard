@@ -100,7 +100,7 @@ public sealed class ProtectionWorker : BackgroundService
         };
 
         await controller.StartAsync(stoppingToken).ConfigureAwait(false);
-        ProtectionFiles.WriteJournal(new Journal { ProtectedApps = [.. registry.Current, .. registry.Lingering], LastStartUtc = DateTime.UtcNow });
+        ProtectionFiles.WriteJournal(new Journal { ProtectedApps = [.. registry.Current, .. registry.Lingering], Sources = new(registry.Sources()), LastStartUtc = DateTime.UtcNow });
 
         using var watcherEngine = WfpEngine.Open($"{_keys.DisplayName} watcher", dynamic: false);
         using var lockRepair = new Debouncer(TimeSpan.FromMilliseconds(200), () => controller.RepairLockAsync("filter change", stoppingToken));
@@ -212,6 +212,7 @@ public sealed class ProtectionWorker : BackgroundService
 
         var journal = ProtectionFiles.ReadJournal();
         journal.ProtectedApps = [.. registry.Current, .. registry.Lingering];
+        journal.Sources = new(registry.Sources());
         ProtectionFiles.WriteJournal(journal);
     }
 

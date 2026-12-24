@@ -243,8 +243,9 @@ static int RunStatus()
     // Queries BFE directly; works whether or not the service runs. Read-only.
     var options = BuildOneShotHost(Array.Empty<string>()).Services.GetRequiredService<IOptions<ProtectionOptions>>().Value;
     // Configured apps, plus discovered ones the service recorded (only those still on disk).
+    var journal = ProtectionFiles.ReadJournal();
     var apps = options.ProtectedApps.Select(AppEgressPolicy.NormalizePath)
-        .Concat(options.Discovery.Enabled ? ProtectionFiles.ReadJournal().ProtectedApps.Where(File.Exists) : [])
+        .Concat(options.Discovery.Enabled ? journal.ProtectedApps.Where(File.Exists) : [])
         .Distinct(StringComparer.Ordinal).ToList();
     try
     {
@@ -255,6 +256,9 @@ static int RunStatus()
             baseObjectsPresent = state.BaseObjectsPresent,
             allAppsBlocked = state.AllAppsBlocked,
             apps = state.Apps,
+            // Why each app is protected, as the service recorded it at its last change.
+            sources = apps.ToDictionary(a => a, a => journal.Sources.GetValueOrDefault(a) ?? (options.ProtectedApps.Select(AppEgressPolicy.NormalizePath).Contains(a, StringComparer.Ordinal) ? "configured" : "unknown"), StringComparer.Ordinal),
+            discovery = options.Discovery.Enabled ? "on" : "off (Protection:Discovery:Enabled)",
             filtersUnderOurProvider = state.OwnPermits.Count + state.UnexpectedFilters.Count + state.Apps.Sum(a => (a.V4Blocked ? 1 : 0) + (a.V6Blocked ? 1 : 0)),
             problems = state.Problems.Where(p => !p.StartsWith("Expected ", StringComparison.Ordinal)).ToList(),
             serviceStatusFile = File.Exists(ProtectionFiles.StatusPath) ? File.ReadAllText(ProtectionFiles.StatusPath) : null,
