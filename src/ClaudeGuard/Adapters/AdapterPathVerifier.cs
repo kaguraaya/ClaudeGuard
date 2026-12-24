@@ -78,7 +78,11 @@ public sealed class AdapterPathVerifier : IPathVerifier
         var (userChoice, settingsProblem) = _ruleCheckOverride();
         var mode = RuleCheckModes.Parse(userChoice ?? options.RuleCheck);
         var request = mode == RuleCheckMode.Off ? null
-            : new RuleCheckRequest(_protectedApps().ToHashSet(StringComparer.OrdinalIgnoreCase), _localEndpoints, _imagePath) { WantRulesFingerprint = _latches.Count > 0 };
+            : new RuleCheckRequest(_protectedApps().ToHashSet(StringComparer.OrdinalIgnoreCase), _localEndpoints, _imagePath)
+            {
+                WantRulesFingerprint = _latches.Count > 0,
+                NativeToWin32 = RuleCheckRequest.SystemNativeToWin32(),
+            };
         if (mode != RuleCheckMode.Block)
         {
             _latches.Clear();
@@ -128,6 +132,10 @@ public sealed class AdapterPathVerifier : IPathVerifier
             else if (rules?.Problem is { } problem)
             {
                 notes.Add($"{name}: rule check failed ({problem}); not treated as DIRECT");
+            }
+            else if (rules is not null)
+            {
+                notes.Add($"{name}: {rules.Describe()} (RuleCheck = {mode})");
             }
 
             if (mode == RuleCheckMode.Warn)

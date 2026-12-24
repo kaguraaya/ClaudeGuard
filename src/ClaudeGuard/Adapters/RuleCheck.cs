@@ -36,6 +36,19 @@ public sealed record RuleCheckRequest(
 {
     /// <summary>Also fingerprint the core's rules (type, payload, target only) even if nothing goes DIRECT now.</summary>
     public bool WantRulesFingerprint { get; init; }
+
+    /// <summary>
+    /// Native ("\Device\HarddiskVolumeN\...") to Win32 path; older Mihomo (≤ v1.16) and
+    /// sing-box (v1.8) report native paths. Called at most once per distinct path; null = untranslatable.
+    /// </summary>
+    public Func<string, string?> NativeToWin32 { get; init; } = _ => null;
+
+    /// <summary>The service's translation, built once per check from the system's DOS device map.</summary>
+    public static Func<string, string?> SystemNativeToWin32()
+    {
+        IReadOnlyDictionary<string, string>? map = null;
+        return path => ClaudeGuard.Wfp.Loopback.ListenerTable.NativeToWin32(path, map ??= ClaudeGuard.Wfp.Loopback.ListenerTable.DosDeviceMap());
+    }
 }
 
 /// <summary>A local TCP or UDP endpoint and its owning process (from the system's own tables).</summary>
@@ -237,12 +250,14 @@ public sealed class ProtectedConnectionMatcher(RuleCheckRequest request)
 
     public (bool Protected, bool ByPath) Match(ConnectionsJson.Seen c)
     {
-        var path = ConnectionsJson.NormalizeProcessPath(c.ProcessPath);
+        var path = Win32(ConnectionsJson.NormalizeProcessPath(c.ProcessPath));
         if (path is not null)
         {
-            // The core attributed the process: that is authoritative.
+            // The core attributed the process to a path we can compare: authoritative.
             return (request.ProtectedPaths.Contains(path), true);
         }
+
+        // No attribution, or a path in a form we cannot compare (never read as "not protected"):
 
         if (c.SourceIp is null || c.SourcePort == 0)
         {
@@ -270,6 +285,39 @@ public sealed class ProtectedConnectionMatcher(RuleCheckRequest request)
     }
 
     private static IPAddress Normalize(IPAddress a) => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a;
+
+    private readonly Dictionary<string, string?> _translated = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A comparable Win32 path ("C:\..." or "\\server\share\..."), or null.</summary>
+    private string? Win32(string? path)
+    {
+        if (path is null)
+        {
+            return null;
+        }
+
+        if (path.Length > 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\')
+        {
+            return path;
+        }
+
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length > 7 && path[5] == ':')
+        {
+            return path[4..];
+        }
+
+        if (path.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!_translated.TryGetValue(path, out var win32))
+            {
+                _translated[path] = win32 = request.NativeToWin32(path);
+            }
+
+            return win32;
+        }
+
+        return null;
+    }
 }
 
 /// <summary>"Retry" for a Block-mode latch: a marker file the CLI touches; the service compares its time.</summary>
@@ -324,7 +372,11 @@ public static class RuleCheckProbeCli
         var request = new RuleCheckRequest(
             apps.ToHashSet(StringComparer.OrdinalIgnoreCase),
             () => ClaudeGuard.Wfp.Loopback.ListenerTable.ReadLocalEndpoints().Select(e => new LocalEndpoint(e.Address, e.Port, e.Udp, e.Pid)).ToList(),
-            pid => ClaudeGuard.Wfp.Loopback.ListenerTable.ProcessImage(pid).Path) { WantRulesFingerprint = true };
+            pid => ClaudeGuard.Wfp.Loopback.ListenerTable.ProcessImage(pid).Path)
+        {
+            WantRulesFingerprint = true,
+            NativeToWin32 = RuleCheckRequest.SystemNativeToWin32(),
+        };
         var probe = new ControllerProbe();
         var (fact, problem) = loopback is { } l
             ? await probe.QueryLoopbackApiAsync(l.Pid, l.Port, CancellationToken.None, request).ConfigureAwait(false)

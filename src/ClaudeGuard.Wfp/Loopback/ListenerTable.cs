@@ -257,6 +257,52 @@ public static unsafe partial class ListenerTable
         }
     }
 
+    /// <summary>
+    /// NT device name of each drive letter ("\Device\HarddiskVolume3" -> "C:"), for turning
+    /// native image paths (QueryFullProcessImageNameW flag 1, which older Mihomo and sing-box
+    /// report) into Win32 paths. Empty off Windows.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> DosDeviceMap()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!OperatingSystem.IsWindows())
+        {
+            return map;
+        }
+
+        var buffer = stackalloc char[1024];
+        for (var letter = 'A'; letter <= 'Z'; letter++)
+        {
+            var drive = $"{letter}:";
+            var n = QueryDosDeviceW(drive, buffer, 1024);
+            if (n > 0)
+            {
+                // The first of the NUL-separated targets is the current one.
+                var target = new string(buffer);
+                if (target.StartsWith(@"\Device\", StringComparison.OrdinalIgnoreCase))
+                {
+                    map.TryAdd(target, drive);
+                }
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>"\Device\HarddiskVolume3\x\a.exe" -> "C:\x\a.exe" with <paramref name="map"/>; null if no device matches.</summary>
+    public static string? NativeToWin32(string path, IReadOnlyDictionary<string, string> map)
+    {
+        foreach (var (device, drive) in map)
+        {
+            if (path.Length > device.Length && path[device.Length] == '\\' && path.StartsWith(device, StringComparison.OrdinalIgnoreCase))
+            {
+                return drive + path[device.Length..];
+            }
+        }
+
+        return null;
+    }
+
     private static DateTime? StartTime(nint process) =>
         GetProcessTimes(process, out var creation, out _, out _, out _) ? DateTime.FromFileTimeUtc(creation) : null;
 
@@ -276,6 +322,9 @@ public static unsafe partial class ListenerTable
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetProcessTimes(nint process, out long creation, out long exit, out long kernel, out long user);
+
+    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    private static partial uint QueryDosDeviceW(string deviceName, char* targetPath, uint max);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

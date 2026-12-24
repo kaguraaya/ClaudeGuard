@@ -65,6 +65,34 @@ public class RuleCheckParsingTests
     }
 
     [Fact]
+    public void Matcher_TranslatesNativePaths_AsOlderMihomoAndSingBoxReportThem()
+    {
+        var map = new Dictionary<string, string> { [@"\Device\HarddiskVolume3"] = "C:", [@"\Device\HarddiskVolume30"] = "D:" };
+        var reads = 0;
+        var m = new ProtectedConnectionMatcher(new RuleCheckRequest(new HashSet<string>([Claude], StringComparer.OrdinalIgnoreCase), () => { reads++; return []; }, _ => null)
+        {
+            NativeToWin32 = p => ClaudeGuard.Wfp.Loopback.ListenerTable.NativeToWin32(p, map),
+        });
+        Assert.Equal((true, true), m.Match(new(@"\Device\HarddiskVolume3\Users\u\AppData\Local\AnthropicClaude\app-1.0.0\claude.exe", null, 0, false)));
+        Assert.Equal((false, true), m.Match(new(@"\Device\HarddiskVolume30\Users\u\AppData\Local\AnthropicClaude\app-1.0.0\claude.exe", null, 0, false))); // D:, not C:
+        Assert.Equal((true, true), m.Match(new(@"\\?\" + Claude, null, 0, false)));
+        Assert.Equal(0, reads);
+    }
+
+    [Theory]
+    [InlineData(@"\Device\HarddiskVolume9\Users\u\AppData\Local\AnthropicClaude\app-1.0.0\claude.exe")] // unknown device
+    [InlineData("claude.exe")]                                                                                      // name only
+    [InlineData(@"\\server\share\claude.exe")]                                                                  // UNC
+    public void Matcher_APathItCannotCompareFallsBackToTheSocket_NeverCountsAsUnprotected(string reported)
+    {
+        var m = new ProtectedConnectionMatcher(new RuleCheckRequest(
+            new HashSet<string>([Claude], StringComparer.OrdinalIgnoreCase),
+            () => [new LocalEndpoint(IPAddress.Loopback, 50000, false, 7)],
+            pid => pid == 7 ? Claude : null));
+        Assert.Equal((true, false), m.Match(new(reported, IPAddress.Loopback, 50000, false)));
+    }
+
+    [Fact]
     public void Matcher_DoesNotReadTheSocketTableWhenEveryConnectionIsAttributed()
     {
         var reads = 0;

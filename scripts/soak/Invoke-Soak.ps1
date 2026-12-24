@@ -38,7 +38,10 @@ param(
     [string]$OutDir = "TestResults/soak",
     # NAME=VALUE pairs set in the service's environment (registry). Default: what the
     # installer sets. "none" = an empty environment (runtime defaults), for comparisons.
-    [string[]]$ServiceEnvironment = @("DOTNET_GCgen0size=400000")
+    [string[]]$ServiceEnvironment = @("DOTNET_GCgen0size=400000"),
+    # Protection:Path:RuleCheck for this run (shipped: Off). "Block" also proves that a
+    # correctly proxied app is never cut off by the rule check (any such block fails).
+    [ValidateSet("Off", "Warn", "Block")] [string]$RuleCheck = "Off"
 )
 
 $ErrorActionPreference = "Stop"
@@ -154,9 +157,11 @@ function Sample([string]$phase) {
         allocatedMB = if ($s.runtime) { [math]::Round($s.runtime.allocatedBytes / 1MB, 2) } else { $null }
         gen0 = $s.runtime.gen0; gen1 = $s.runtime.gen1; gen2 = $s.runtime.gen2
         statusUtc = $s.utc
+        ruleCheck = @($s.evidence.notes | Where-Object { $_ -match 'rule check|rule-check' }) -join " | "
     }
     ($row | ConvertTo-Json -Compress) | Add-Content $SamplesFile
     if ($s.state -eq "Fault") { $failures.Add("Fault state at $($row.utc): $($s.reason)") }
+    if ($row.ruleCheck -match 'blocked by the rule check|WARNING: the core') { $failures.Add("rule check flagged the proxied app at $($row.utc): $($row.ruleCheck)") }
     return $row
 }
 
@@ -342,12 +347,14 @@ rules:
     $settings = Get-Content (Join-Path $Install "appsettings.json") -Raw | ConvertFrom-Json
     $result.shipped = [ordered]@{ source = $settings.Protection.Path.Source; discovery = $settings.Protection.Discovery.Enabled; ttl = $settings.Protection.Path.EvidenceTtlSeconds; stabilityWindowMs = $settings.Protection.StabilityWindowMs; watchdogSeconds = $settings.Protection.WatchdogSeconds }
     $settings.Protection.Path.EvidenceTtlSeconds = $TtlSeconds
+    $settings.Protection.Path | Add-Member -NotePropertyName RuleCheck -NotePropertyValue $RuleCheck -Force
     $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $Install "appsettings.json") -Encoding utf8
     Remove-Item $StatusFile -ErrorAction SilentlyContinue
     sc.exe create $ServiceName binPath= "`"$GuardExe`"" start= demand obj= LocalSystem | Out-Null
     sc.exe failure $ServiceName reset= 0 actions= restart/1000/restart/1000/restart/1000 | Out-Null
     $ServiceEnvironment = @($ServiceEnvironment | Where-Object { $_ -and $_.Trim() -and $_.Trim() -ne "none" } | ForEach-Object { $_.Trim() })
     $result.serviceEnvironment = $ServiceEnvironment
+    $result.ruleCheck = $RuleCheck
     if ($ServiceEnvironment.Count) {
         New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" -Name Environment -PropertyType MultiString -Value $ServiceEnvironment -Force | Out-Null
         Log "service environment: $($ServiceEnvironment -join ' ')"

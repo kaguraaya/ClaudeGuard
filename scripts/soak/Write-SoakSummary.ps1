@@ -7,7 +7,7 @@ param([Parameter(Mandatory)] [string]$InDir)
 $md = [System.Collections.Generic.List[string]]::new()
 foreach ($f in Get-ChildItem $InDir -Filter "soak-ttl*.json" -ErrorAction SilentlyContinue) {
     $r = Get-Content $f.FullName -Raw | ConvertFrom-Json
-    $md.Add("### Soak, EvidenceTtlSeconds = $($r.ttlSeconds) $(@($r.serviceEnvironment) -join ' ') (commit $($r.commit), Mihomo $($r.mihomo.tag))")
+    $md.Add("### Soak, EvidenceTtlSeconds = $($r.ttlSeconds) $(@($r.serviceEnvironment) -join ' ') RuleCheck=$(if ($r.ruleCheck) { $r.ruleCheck } else { 'Off' }) (commit $($r.commit), Mihomo $($r.mihomo.tag))")
     $md.Add("")
     $md.Add("| | Idle ($($r.idleMinutes) min) | Churn ($($r.churnMinutes) min, $($r.churn.faults) faults) |")
     $md.Add("|---|---|---|")
