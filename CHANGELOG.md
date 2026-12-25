@@ -16,6 +16,20 @@ at 0.1.0; entries below this one are the upstream project's history.
   released the block, and a retry released it while the check was failing. The block is now
   released only on positive evidence (the latched core process is gone, or a check that ran
   shows changed rules or follows the retry); unknown keeps it.
+- Tray actions now say what they do and do only that (v4 UI audit):
+  - "Close Claude & Disable Protection" never closed Claude and showed two UAC prompts. It
+    is now "Turn protection off (Claude keeps running)", with one prompt; a declined prompt
+    is reported as "nothing changed".
+  - "Restart Claude" ended every process named claude (including Claude Code CLI sessions)
+    with their process trees, then could not relaunch (its path file is no longer
+    written). It now touches Claude Desktop only, by install folder, never trees; it asks
+    before forcing; and it starts Desktop only from a known legacy launcher.
+  - "Enable Protection & Launch Claude" restarted (killed) a running Claude. It now waits
+    for the service's live report of a verified path with every protected app blocked, and
+    starts Claude Desktop only if it is not running.
+  - Emergency Restore / Panic Reset describe what `--panic-reset` really does.
+  - The status window shows the service's WFP facts and notes instead of inherited
+    VPN/DNS/IPv6/IP fields; the status-file fallback reads the WFP status document.
 
 ### Added (v0.3)
 

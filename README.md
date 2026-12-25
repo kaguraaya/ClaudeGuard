@@ -353,92 +353,25 @@ ARCHITECTURE.md / SECURITY.md
   adapter, configuration, policy, backups, diagnostics) are grouped under **Inherited
   tools**. Most of their settings do not affect the WFP backend.
 
-`ClaudeGuard.Tray.exe` is a management console, not a second copy of the
-protection logic - it contains no VPN detection, DNS/firewall/IPv6 lockdown, or
-process-termination code of its own. Everything it does is one of three things:
+**What each menu item really does (v0.3 audit).** The tray decides nothing about
+protection: the service's WFP filters do. Its actions are:
 
-1. **Read status the service already published** - `status.json` (written by the
-   service after every health evaluation) plus Windows's own service status - to drive
-   the tray icon (🟢 Protected / 🟡 Connecting / 🔴 Lockdown active / ⚫ Service
-   unavailable), its tooltip, and the Status window.
-2. **Launch `ClaudeGuard.exe` with a recovery/diagnostic flag** as a child
-   process - `--panic-reset` (Emergency Restore / Panic Reset), `--diagnostics` (Run
-   Diagnostics / Validate Selected Adapter), `--restore-backup <path>` (Backups
-   window), `--disable-protection` (Close Claude & Disable Protection, see below). All
-   of the actual logic for these lives in the guardian executable (`PanicResetService`,
-   `DiagnosticsService`, `BackupBundleService`, `ClaudeProcessGuardService`), reusing
-   the same guard services the running Windows Service uses - the Tray only decides
-   *when* to invoke them and displays the result.
-3. **Plain process/service management** that makes no security decision - restarting
-   Claude (kill + relaunch from its own last-known path), restarting/stopping/starting
-   the `ClaudeGuard` service (`sc.exe`, elevated via a UAC prompt).
+| Menu item | What happens |
+|---|---|
+| Open Status | Shows the service's own report: state, verified path(s), the WFP query of the protected apps (how many are blocked outside the path), rule check, last check, and the notes on what was and was not checked. It no longer shows the inherited "VPN healthy / DNS / IPv6 / public IP / country" fields, which the WFP backend does not produce. |
+| Check now | Asks the service to verify again (control pipe). |
+| Restart Claude Desktop... | Asks Claude Desktop's window to close and starts it again. Only processes in Claude Desktop's own install folder are touched: never the Claude Code CLI (it shares the name `claude.exe`) and never a process tree. If Desktop does not close, a second dialog asks before forcing it. The Store version cannot be started by path, so you start it from the Start menu. |
+| Restart Service / Reapply Protection | Restarts the service (one UAC prompt). The persistent blocks stay in place while it restarts. |
+| Turn protection off (Claude keeps running)... | Runs `--disable-protection` (one UAC prompt): the service stops and ClaudeGuard's own filters are removed. **Claude is not closed** and can connect directly until protection is turned on again. A declined prompt changes nothing and is reported as such. |
+| Turn protection on (then start Claude) | Starts the service, waits up to 30 s for the service to report a verified path with every protected app blocked outside it, and only then starts Claude Desktop if it is not running. It never restarts or closes Claude and never logs in. |
+| Emergency Restore... / Panic Reset... | Both run `--panic-reset` (one UAC prompt): ClaudeGuard's filters are removed, and DNS/IPv6/firewall settings are restored only if backup files of the inherited backend exist. A running service puts its blocks back at its next check; use "Turn protection off" to keep them off. |
+| Exit tray (protection keeps running) | Closes the tray only; the service and its filters are unaffected. |
 
-Right-click menu: Open Status, Open Logs, Restart Claude, Restart Service, Reapply
-Protection, Close Claude & Disable Protection, Enable Protection & Launch Claude,
-Select VPN Adapter..., Run Diagnostics, Open Configuration, Claude Security Policy...,
-Backups..., Emergency Restore, Panic Reset, About, Exit.
-
-### Claude Security Policy
-
-Every VPN health check (adapter up, tunnel reachable, default route through the VPN,
-DNS, IPv6 leak, public IP/country, GeoIP-provider availability, public-IP stability)
-is always measured and logged - that is HEALTH INFORMATION, and it is never removed.
-Whether a given failure actually **blocks Claude** is a separate, user-configurable
-decision made by a named **profile** (`%ProgramData%\ClaudeGuard\security-policy.json`,
-edited via "Claude Security Policy..." in the Tray menu):
-
-| Rule (Tray checkbox)                                  | Profile field                     | Default |
-|--------------------------------------------------------|------------------------------------|---------|
-| Block Claude if VPN adapter is disconnected             | `RequireVpnAdapter`                | On      |
-| Block Claude if VPN tunnel is unavailable                | `RequireVpnTunnel`                  | On      |
-| Block Claude if VPN route is missing                    | `RequireVpnRoute`                   | On      |
-| Block Claude if Claude traffic is not going through VPN  | `RequireClaudeTrafficThroughVpn`    | On      |
-| Block Claude if DNS leak is detected                     | `RequireDnsProtection`               | On      |
-| Block Claude if IPv6 leak is detected                    | `RequireIPv6Protection`              | On      |
-| Block Claude if public IP country is Iran                | `BlockOnIranGeoIp`                   | On      |
-| Block Claude if public IP changes                        | `BlockOnPublicIpChange`              | Off     |
-| Block Claude if GeoIP validation fails                   | `BlockOnGeoIpFailure`                | On      |
-
-The built-in **Default** profile matches the security level ClaudeGuard
-enforced before this policy system existed - nothing gets less strict by upgrading.
-Two example profiles ship alongside it: **Company VPN** (split-tunnel-friendly -
-only Claude's own traffic needs to go through the VPN, so the public-IP/country
-checks are disabled since a split-tunnel machine's public IP legitimately still
-shows the local ISP/country) and **Personal VPN** (full-tunnel, enforces the
-country check too). Duplicate, edit, or delete profiles from the Tray window; the
-active profile is re-read on every health evaluation, so switching takes effect
-within a few seconds - no service restart needed.
-
-A disabled rule's failure is still logged (so you can see it in the service log) but
-never contributes to the blocking decision or to the Tray's reported failure reasons.
-
-### Disable Protection & Close Claude / Enable Protection & Launch Claude
-
-Two menu items let you deliberately pause protection (e.g. to use Claude without a
-VPN, or to troubleshoot) and resume it safely afterward, without ever leaving a gap
-where Claude can run unprotected:
-
-- **Close Claude & Disable Protection**: kills the entire Claude process tree and
-  waits for every process to actually exit, then restores DNS, IPv6, and firewall
-  settings to normal and flushes the DNS cache (the same restore path Panic Reset
-  uses), and finally **stops the Windows Service** so monitoring genuinely stops -
-  restarting the service alone would just re-engage fail-closed lockdown immediately,
-  which defeats the point of this button.
-- **Enable Protection & Launch Claude**: starts the service again (which immediately
-  re-engages fail-closed lockdown, exactly like a normal service start), then waits for
-  a **fresh** health evaluation (never a stale leftover snapshot from before the
-  service started) confirming the VPN adapter is up, the default route goes through
-  it, DNS resolves through it, internet connectivity works, and the public IP is not
-  from a blocked country (Iran, by default). Only if every check passes is Claude
-  launched. If any check fails, or no fresh evaluation appears within 30 seconds,
-  Claude is **not** launched, protection stays enabled and fail-closed, and a message
-  box explains why.
-
-Because protection is either fully running (service started, fail-closed by default,
-process-start events kill any Claude launch the instant the VPN is unhealthy) or fully
-stopped (service stopped, network restored to normal) - and Claude is only ever
-launched from the Tray after a fresh, post-start health check passes - there is no
-window where Claude can run while the VPN is unverified.
+**Inherited tools** (VPN adapter selection, configuration, Claude Security Policy
+profiles, backups, diagnostics) come from the upstream kill switch. Their settings drive
+the inherited backend, which is off: they do not change the WFP protection. They stay
+available, grouped, until equivalent settings exist in the new UI; removing them is your
+decision (00 §E).
 
 **VPN adapter selection** no longer requires hand-editing `Vpn:AdapterPatterns` in
 `appsettings.json`: "Select VPN Adapter..." enumerates every adapter (friendly name,

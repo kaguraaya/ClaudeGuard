@@ -1,72 +1,73 @@
 using System.Windows;
 using System.Windows.Controls;
-using ClaudeGuard.Models;
 using ClaudeGuard.Tray.Services;
 using Serilog;
 
 namespace ClaudeGuard.Tray.Windows;
 
 /// <summary>
-/// Live status dashboard. Everything shown here is read directly from the service's
-/// own status.json (via StatusPoller) plus Windows's own service status - this window
-/// computes nothing about VPN health itself.
+/// Status window (v0.3). Shows only what the service reports: its protection state, the
+/// verified path(s), what the WFP query says about the protected apps, the rule check, and
+/// the notes that say what was and was not checked. It computes nothing itself. The
+/// inherited backend's fields (VPN healthy, DNS/IPv6 lock, public IP, country) are not shown:
+/// the WFP backend does not produce them, and showing them would stand in for real evidence.
 /// </summary>
 public sealed class StatusWindow : Window
 {
-    private readonly TextBlock _serviceStatusText = new();
-    private readonly TextBlock _vpnHealthText = new();
-    private readonly TextBlock _adapterText = new();
-    private readonly TextBlock _dnsText = new();
-    private readonly TextBlock _ipv6Text = new();
-    private readonly TextBlock _firewallText = new();
-    private readonly TextBlock _claudeText = new();
-    private readonly TextBlock _publicIpText = new();
-    private readonly TextBlock _countryText = new();
+    private readonly TextBlock _serviceText = new();
+    private readonly TextBlock _stateText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _sourceText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _pathsText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _appsText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _ruleCheckText = new();
     private readonly TextBlock _lastCheckText = new();
-    private readonly TextBlock _failureReasonsText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _reasonText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBox _notesBox = new()
+    {
+        IsReadOnly = true,
+        TextWrapping = TextWrapping.Wrap,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        Height = 160,
+        BorderThickness = new Thickness(1),
+    };
 
     public StatusWindow()
     {
         Title = "ClaudeGuard - Status";
-        Width = 480;
+        Width = 560;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ResizeMode = ResizeMode.NoResize;
 
         var grid = new Grid { Margin = new Thickness(16) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        void AddRow(string label, TextBlock valueBlock)
+        void AddRow(string label, FrameworkElement value)
         {
-            int row = grid.RowDefinitions.Count;
+            var row = grid.RowDefinitions.Count;
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
             var labelBlock = new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 12, 4) };
             Grid.SetRow(labelBlock, row);
             Grid.SetColumn(labelBlock, 0);
             grid.Children.Add(labelBlock);
-
-            valueBlock.Margin = new Thickness(0, 4, 0, 4);
-            Grid.SetRow(valueBlock, row);
-            Grid.SetColumn(valueBlock, 1);
-            grid.Children.Add(valueBlock);
+            value.Margin = new Thickness(0, 4, 0, 4);
+            Grid.SetRow(value, row);
+            Grid.SetColumn(value, 1);
+            grid.Children.Add(value);
         }
 
-        AddRow("Service status:", _serviceStatusText);
-        AddRow("VPN healthy:", _vpnHealthText);
-        AddRow("VPN adapter:", _adapterText);
-        AddRow("DNS locked down:", _dnsText);
-        AddRow("IPv6 locked:", _ipv6Text);
-        AddRow("Firewall locked down:", _firewallText);
-        AddRow("Claude running:", _claudeText);
-        AddRow("Public IP:", _publicIpText);
-        AddRow("Country:", _countryText);
-        AddRow("Last health check:", _lastCheckText);
-        AddRow("Reason(s):", _failureReasonsText);
+        AddRow("Service:", _serviceText);
+        AddRow("Protection:", _stateText);
+        AddRow("Status source:", _sourceText);
+        AddRow("Verified path(s):", _pathsText);
+        AddRow("Protected apps:", _appsText);
+        AddRow("Rule check:", _ruleCheckText);
+        AddRow("Last check:", _lastCheckText);
+        AddRow("Reason:", _reasonText);
+        AddRow("Checked / not checked:", _notesBox);
 
         Content = grid;
-
         UpdateFromPoll(StatusPoller.Poll());
     }
 
@@ -84,34 +85,15 @@ public sealed class StatusWindow : Window
 
     private void ApplyPoll(PolledStatus polled)
     {
-        _serviceStatusText.Text = polled.ServiceStatus?.ToString() ?? "Not installed / inaccessible";
-
-        var snapshot = polled.Snapshot;
-        if (snapshot is null)
-        {
-            Log.Debug("StatusWindow: no status snapshot available - showing 'Unknown' fields");
-            _vpnHealthText.Text = "Unknown";
-            _adapterText.Text = "Unknown";
-            _dnsText.Text = "Unknown";
-            _ipv6Text.Text = "Unknown";
-            _firewallText.Text = "Unknown";
-            _claudeText.Text = "Unknown";
-            _publicIpText.Text = "Unknown";
-            _countryText.Text = "Unknown";
-            _lastCheckText.Text = "Never";
-            _failureReasonsText.Text = "-";
-            return;
-        }
-
-        _vpnHealthText.Text = snapshot.VpnHealthy ? "Yes" : "No";
-        _adapterText.Text = string.IsNullOrEmpty(snapshot.VpnAdapterName) ? "None identified" : $"{snapshot.VpnAdapterName} ({snapshot.VpnAdapterDescription})";
-        _dnsText.Text = snapshot.DnsLockedDown ? "Yes" : "No";
-        _ipv6Text.Text = snapshot.IPv6Locked ? "Yes" : "No";
-        _firewallText.Text = snapshot.FirewallLockedDown ? "Yes" : "No";
-        _claudeText.Text = snapshot.ClaudeRunning ? "Yes" : "No";
-        _publicIpText.Text = snapshot.PublicIp ?? "Unknown";
-        _countryText.Text = snapshot.CountryCode ?? "Unknown";
-        _lastCheckText.Text = snapshot.LastCheckUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-        _failureReasonsText.Text = snapshot.FailureReasons.Count > 0 ? string.Join("; ", snapshot.FailureReasons) : "-";
+        var view = StatusWindowText.From(polled);
+        _serviceText.Text = view.Service;
+        _stateText.Text = view.State;
+        _sourceText.Text = view.Source;
+        _pathsText.Text = view.Paths;
+        _appsText.Text = view.Apps;
+        _ruleCheckText.Text = view.RuleCheck;
+        _lastCheckText.Text = view.LastCheck;
+        _reasonText.Text = view.Reason;
+        _notesBox.Text = view.Notes;
     }
 }

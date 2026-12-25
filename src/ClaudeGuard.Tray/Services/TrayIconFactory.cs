@@ -64,11 +64,11 @@ public static class TrayIconFactory
     {
         var statusText = state switch
         {
-            TrayState.Protected => "Protected",
-            TrayState.Connecting => "Connecting",
-            TrayState.LockdownActive => "Lockdown active",
+            TrayState.Protected => "Verified path, protected",
+            TrayState.Connecting => "Checking",
+            TrayState.LockdownActive => "Blocked: no verified path",
             TrayState.Fault => "Fault: protection not verified",
-            TrayState.ServiceUnavailable => "Service unavailable",
+            TrayState.ServiceUnavailable => "Service not running",
             _ => "Unknown"
         };
 

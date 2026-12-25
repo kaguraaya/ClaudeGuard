@@ -7,17 +7,15 @@ using Serilog;
 namespace ClaudeGuard.Tray.Services;
 
 /// <param name="Live">True when the state came from the service's control pipe (authenticated), false for the status file.</param>
-public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, ServiceControllerStatus? ServiceStatus, string? RuleCheck = null, string? Reason = null, bool Live = false);
+public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, ServiceControllerStatus? ServiceStatus, string? RuleCheck = null, string? Reason = null, bool Live = false, ProtectionDetails? Details = null);
 
 /// <summary>
-/// Computes the Tray's displayed state purely from what the service already reports
-/// (status.json) plus Windows's own service status - the Tray never evaluates VPN
-/// health itself.
+/// Computes the Tray's displayed state purely from what the service reports (control pipe,
+/// or its status file when no pipe answers) plus Windows's own service status: the tray
+/// never evaluates protection itself.
 /// </summary>
 public static class StatusPoller
 {
-    private static readonly TimeSpan StaleThreshold = TimeSpan.FromMinutes(2);
-
     /// <summary>
     /// Asks the running service over its control pipe, which the client only uses after
     /// checking that the pipe is served by the service itself. Falls back to the status
@@ -48,7 +46,7 @@ public static class StatusPoller
                 new System.Text.Json.Nodes.JsonObject { ["op"] = Control.ControlProtocol.Status },
                 timeout: TimeSpan.FromSeconds(2)).ConfigureAwait(false);
             var view = ControlStatusMapper.Map(response);
-            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: true);
+            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: true, view.Details);
         }
         catch (Control.ControlException ex) when (ex.Kind == Control.ControlFailure.Unreachable)
         {
@@ -81,36 +79,22 @@ public static class StatusPoller
             return new PolledStatus(TrayState.ServiceUnavailable, null, serviceStatus);
         }
 
-        StatusSnapshot? snapshot;
+        // The service's own status document (the same one the control pipe serves).
         try
         {
-            snapshot = StatusSnapshotStore.Load();
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Poll: StatusSnapshotStore.Load() threw unexpectedly - treating as unavailable");
-            return new PolledStatus(TrayState.ServiceUnavailable, null, serviceStatus);
-        }
+            var path = ClaudeGuard.Protection.ProtectionFiles.StatusPath;
+            if (!File.Exists(path))
+            {
+                return new PolledStatus(TrayState.Connecting, null, serviceStatus, Reason: "first check in progress");
+            }
 
-        if (snapshot is null)
-        {
-            // Service is running but has not completed its first evaluation yet
-            // (e.g. just started) - transient, not a failure.
-            Log.Debug("Poll: service is running but no status snapshot yet - reporting Connecting");
-            return new PolledStatus(TrayState.Connecting, null, serviceStatus);
+            var view = ControlStatusMapper.MapStatusFile(File.ReadAllText(path), DateTime.UtcNow);
+            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: false, view.Details);
         }
-
-        var age = DateTime.UtcNow - snapshot.LastCheckUtc;
-        if (age > StaleThreshold)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Service process is running per Windows, but has stopped reporting -
-            // treat as unavailable/unknown rather than assuming either healthy or locked down.
-            Log.Warning("Poll: status snapshot is stale ({AgeSeconds}s old, threshold {ThresholdSeconds}s) - service running but not updating status.json", age.TotalSeconds, StaleThreshold.TotalSeconds);
-            return new PolledStatus(TrayState.ServiceUnavailable, snapshot, serviceStatus);
+            Log.Warning(ex, "Poll: status file not readable");
+            return new PolledStatus(TrayState.Fault, null, serviceStatus, Reason: "status file not readable");
         }
-
-        var state = snapshot.VpnHealthy ? TrayState.Protected : TrayState.LockdownActive;
-        Log.Debug("Poll: snapshot age {AgeSeconds}s, VpnHealthy={VpnHealthy} -> {State}", age.TotalSeconds, snapshot.VpnHealthy, state);
-        return new PolledStatus(state, snapshot, serviceStatus);
     }
 }
