@@ -276,6 +276,11 @@ finally {
     $result | ConvertTo-Json -Depth 10 | Set-Content $file -Encoding utf8
     Copy-Item (Join-Path $Work "*.log*") $OutDir -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $Work "check-*.json") $OutDir -ErrorAction SilentlyContinue
+    # Record what "latest" actually resolved to, so a regression names the release (canary).
+    if ($env:GITHUB_STEP_SUMMARY) {
+        $verdict = if ($failures.Count) { "**FAILED**: $($failures -join '; ')" } else { "passed" }
+        "| $Kind | $Tag | $($core.tag) | ``$($core.sha256)`` | $verdict |" | Add-Content $env:GITHUB_STEP_SUMMARY
+    }
 }
 
 if ($failures.Count) { throw "rule check compatibility failed for $Kind $Tag ($($core.tag)): $($failures -join '; ')" }

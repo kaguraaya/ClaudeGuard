@@ -3,7 +3,10 @@ name: Rule check compatibility
 # The optional rule check (Protection:Path:RuleCheck) reads the proxy core's /connections,
 # /proxies and /rules. This runs it against real Mihomo and sing-box releases, old to
 # latest, so a change in their API shows up here instead of on a user's machine.
-# Runs when the check or this test changes, weekly (to catch new "latest" releases), or by hand.
+# Runs when the check or this test changes, or by hand. The weekly schedule below only fires
+# from the repository's default branch (main): until this workflow is there, the weekly
+# "latest" canary needs a dispatch (see the private roadmap v4 for the proposed dispatcher).
+# Each job's summary records the release "latest" resolved to.
 on:
   push:
     branches: [feature/v0.1]
@@ -55,6 +58,10 @@ jobs:
           global-json-file: global.json
       - name: Build the test probe
         run: dotnet build tests/ClaudeGuard.Wfp.IntegrationTests -c Release
+      - name: Summary header
+        shell: pwsh
+        run: |
+          "| Core | Requested | Resolved release | SHA-256 | Result |`n|---|---|---|---|---|" | Add-Content $env:GITHUB_STEP_SUMMARY
       - name: Rule check against ${{ matrix.kind }} ${{ matrix.tag }}
         shell: pwsh
         env:
