@@ -295,7 +295,7 @@ try {
     Check "heartbeat: the running service uses the interval from the settings" ($hb -ge 0) "$out | $(Get-Content $StatusFile -Raw)"
     & $Exe --settings set heartbeat=default --yes | Out-Null
     $hbBack = Wait-Until { $s = Read-Status; $s -and $s.settings.heartbeatMinutes -eq 15 -and -not ($s.settings.chosen -contains "heartbeatMinutes") } 15
-    Check "heartbeat: back to the default" ($hbBack -ge 0)
+    Check "heartbeat: back to the default" ($hbBack -ge 0) ((Read-Status).settings | ConvertTo-Json -Depth 4 -Compress)
 
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }

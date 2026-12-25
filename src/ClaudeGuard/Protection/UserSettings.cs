@@ -248,8 +248,11 @@ public static class UserSettings
 
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        // Restrict before the move: the file must never be in place with the folder's inherited
+        // ACL. The service could read it in that gap, reject it as writable by others, and cache
+        // that verdict under a stamp the later ACL change does not alter (a lost settings change).
+        RestrictToAdmins(tmp);
         File.Move(tmp, FilePath, overwrite: true);
-        RestrictToAdmins(FilePath);
         lock (Gate)
         {
             _cachedStamp = DateTime.MinValue.AddTicks(1); // force a re-read
