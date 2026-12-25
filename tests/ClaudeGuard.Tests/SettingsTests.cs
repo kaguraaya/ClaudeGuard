@@ -1,0 +1,148 @@
+using System.Text.Json.Nodes;
+using ClaudeGuard.Protection;
+using Xunit;
+
+namespace ClaudeGuard.Tests;
+
+public class SettingsTests
+{
+    private static readonly CustomCoreOptions NoCore = new();
+
+    private static IReadOnlyList<SettingsChange> Ok(params string[] a)
+    {
+        var (changes, error) = SettingsCli.Parse(a, NoCore);
+        Assert.Null(error);
+        return changes;
+    }
+
+    private static string Fails(params string[] a)
+    {
+        var (changes, error) = SettingsCli.Parse(a, NoCore);
+        Assert.Empty(changes);
+        return Assert.IsType<string>(error);
+    }
+
+    [Fact]
+    public void Require_CanonicalValues_AndNoticesForWhatCanCutClaudeOff()
+    {
+        var c = Ok("require=TUN");
+        Assert.Equal("Tun", c.Single().Value!.GetValue<string>());
+        Assert.Equal(SettingsCli.RequireTunNotice, c.Single().Notice);
+        Assert.Null(Ok("require=any").Single().Notice);
+        Assert.Null(Ok("require=default").Single().Value); // removed: appsettings.json again
+        Assert.Contains("require must be", Fails("require=vpn"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Clients_KnownNamesOnly_AllMeansEmptyList()
+    {
+        var c = Ok("clients=clashvergerev, custom,ClashVergeRev").Single();
+        Assert.Equal("[\"ClashVergeRev\",\"Custom\"]", c.Value!.ToJsonString());
+        Assert.Equal(SettingsCli.ClientsNotice, c.Notice);
+        Assert.Equal("[]", Ok("clients=all").Single().Value!.ToJsonString());
+        Assert.Contains("not a supported client", Fails("clients=Clash"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OneBadValue_ChangesNothing()
+    {
+        Assert.Contains("unknown setting", Fails("require=tun", "loopback=balanced"), StringComparison.Ordinal);
+        Assert.Contains("key=value", Fails("require"), StringComparison.Ordinal);
+        Assert.Equal("nothing to set", Fails());
+    }
+
+    [Fact]
+    public void RuleCheckAndInbound_ShowTheirNotices()
+    {
+        Assert.Equal(RuleCheckCli.RiskNotice, Ok("rule-check=block").Single().Notice);
+        Assert.Null(Ok("rule-check=off").Single().Notice);
+        Assert.True(Ok("block-inbound=on").Single().Value!.GetValue<bool>());
+        Assert.Equal(SettingsCli.BlockInboundNotice, Ok("block-inbound=on").Single().Notice);
+        Assert.Null(Ok("block-inbound=off").Single().Notice);
+    }
+
+    [Fact]
+    public void CustomCore_FieldsMergeIntoTheCurrentCore_AndAreCheckedLikeTheService()
+    {
+        var current = new CustomCoreOptions { Name = "Mine", Executable = @"C:\Cores\mihomo.exe", Controller = "127.0.0.1:9090" };
+        var (changes, error) = SettingsCli.Parse(["custom-core.controller=pipe:mihomo-ctl", "custom-core.ports=7890, 7890,7891", "custom-core.tun="], current);
+        Assert.Null(error);
+        var node = changes.Single().Value!.AsObject();
+        Assert.Equal("Mine", node["name"]!.GetValue<string>());
+        Assert.Equal(@"C:\Cores\mihomo.exe", node["executable"]!.GetValue<string>());
+        Assert.Equal("pipe:mihomo-ctl", node["controller"]!.GetValue<string>());
+        Assert.Equal("[7890,7891]", node["proxyPorts"]!.ToJsonString());
+        Assert.Equal(SettingsCli.CustomCoreNotice, changes.Single().Notice);
+
+        Assert.Contains("custom core not used", Fails(@"custom-core.executable=C:\Cores\..\evil.exe", "custom-core.controller=127.0.0.1:9090"), StringComparison.Ordinal);
+        Assert.Contains("custom core not used", Fails(@"custom-core.executable=C:\Cores\m.exe", "custom-core.controller=192.168.1.2:9090"), StringComparison.Ordinal);
+        Assert.Contains("not a port", Fails("custom-core.ports=0"), StringComparison.Ordinal);
+        Assert.Equal("", Ok("custom-core=off").Single().Value!["executable"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("simple", "simple")]
+    [InlineData(@"custom-core.executable=C:\Program Files\x\core.exe", @"""custom-core.executable=C:\Program Files\x\core.exe""")]
+    [InlineData(@"a b\", @"""a b\\""")]
+    [InlineData(@"say ""hi""", @"""say \""hi\""""")]
+    [InlineData("", @"""""")]
+    public void Quote_FollowsWindowsRules(string arg, string expected) => Assert.Equal(expected, SettingsCli.Quote(arg));
+
+    [Fact]
+    public void UserSettingsFile_WhitelistedKeysOnly_WrongTypesReported()
+    {
+        var s = UserSettings.Parse("""
+            { "ruleCheck": "Warn", "require": "Tun", "clients": ["V2rayN"], "blockInbound": true,
+              "customCore": { "name": "X", "executable": "C:\\c\\m.exe", "controller": "pipe:m", "proxyPorts": [7890] },
+              "loopback": "Balanced", "requireChangedUtc": "2026-12-25T00:00:00Z" }
+            """);
+        Assert.Null(s.Problem);
+        Assert.Equal(["ruleCheck", "require", "clients", "blockInbound", "customCore"], s.Chosen);
+        Assert.Equal([(ushort)7890], s.CustomCore!.ProxyPorts);
+
+        var bad = UserSettings.Parse("""{ "require": 1, "clients": "V2rayN", "blockInbound": "yes" }""");
+        Assert.Empty(bad.Chosen);
+        foreach (var key in new[] { "require", "clients", "blockInbound" })
+        {
+            Assert.Contains(key, bad.Problem, StringComparison.Ordinal);
+        }
+
+        Assert.NotNull(UserSettings.Parse("[]").Problem);
+    }
+
+    [Fact]
+    public void Overlay_ReplacesListsWhole_AndKeepsWhatTheUserDidNotChoose()
+    {
+        var o = new ProtectionOptions { BlockInbound = false };
+        o.Path.Clients = ["ClashVergeRev", "V2rayN"];
+        o.Path.Require = "Any";
+        UserSettingsOverlay.Apply(o, UserSettingsSnapshot.Empty with { Clients = ["Custom"], BlockInbound = true });
+        Assert.Equal(["Custom"], o.Path.Clients);
+        Assert.True(o.BlockInbound);
+        Assert.Equal("Any", o.Path.Require);
+
+        var report = SettingsReport.From(o, UserSettingsSnapshot.Empty with { Clients = ["Custom"], BlockInbound = true });
+        Assert.Equal(["clients", "blockInbound"], report.Chosen);
+        Assert.DoesNotContain("require", report.Chosen); // the tray asks for a first choice only then
+    }
+
+    [Fact]
+    public async Task Cli_RefusesWithoutYes_WhenANoticeApplies()
+    {
+        var output = new StringWriter();
+        var code = await SettingsCli.RunAsync(["--settings", "set", "require=tun"], new StringReader("no\n"), output, () => new ProtectionOptions(), () => DateTime.UtcNow);
+        Assert.Equal(1, code);
+        Assert.Contains("TUN only", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Not changed", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cli_Show_PrintsTheEffectiveSettings()
+    {
+        var output = new StringWriter();
+        var options = new ProtectionOptions();
+        options.Path.Require = "LocalProxy";
+        Assert.Equal(0, await SettingsCli.RunAsync(["--settings"], TextReader.Null, output, () => options, () => DateTime.UtcNow));
+        Assert.Contains("\"Require\": \"LocalProxy\"", output.ToString(), StringComparison.Ordinal);
+    }
+}

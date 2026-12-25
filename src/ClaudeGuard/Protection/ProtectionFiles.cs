@@ -29,11 +29,11 @@ public static class ProtectionFiles
             .Where(File.Exists)
             .ToList();
 
-    public static void WriteStatus(ProtectionStatus status, IReadOnlyList<string> extraNotes) =>
-        WriteAtomic(StatusPath, JsonSerializer.Serialize(StatusDocument(status, extraNotes), Json));
+    public static void WriteStatus(ProtectionStatus status, IReadOnlyList<string> extraNotes, SettingsReport? settings = null) =>
+        WriteAtomic(StatusPath, JsonSerializer.Serialize(StatusDocument(status, extraNotes, settings), Json));
 
     /// <summary>The status as published (file and control pipe): whitelisted fields only.</summary>
-    public static object StatusDocument(ProtectionStatus status, IReadOnlyList<string> extraNotes)
+    public static object StatusDocument(ProtectionStatus status, IReadOnlyList<string> extraNotes, SettingsReport? settings = null)
     {
         return new
         {
@@ -67,6 +67,7 @@ public static class ProtectionFiles
             },
             problems = status.Problems,
             notes = extraNotes,
+            settings,
             runtime = RuntimeFootprint(),
         };
     }

@@ -31,6 +31,9 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
         .AddJsonFile("appsettings.json", optional: true)
         .Build()
         .GetSection("Protection:Path").Get<PathVerificationOptions>() ?? new PathVerificationOptions();
+    var observed = new ProtectionOptions { Path = pathOptions };
+    UserSettingsOverlay.Apply(observed, UserSettings.Current()); // what the service would use
+    pathOptions = observed.Path;
     string? Arg(string name) => args.SkipWhile(a => !string.Equals(a, name, StringComparison.OrdinalIgnoreCase)).Skip(1).FirstOrDefault();
     if (Arg("--custom-core") is { } customExe)
     {
@@ -69,6 +72,14 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
         note = "Read-only; changes nothing. The decision is what the service would permit now (rule check not run).",
     }, new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
     return 0;
+}
+
+if (args.Contains("--settings", StringComparer.OrdinalIgnoreCase))
+{
+    // Show or change the user's settings (user-settings.json; changing needs Administrator).
+    return await SettingsCli.RunAsync(args, Console.In, Console.Out,
+        () => BuildOneShotHost(Array.Empty<string>()).Services.GetRequiredService<IOptions<ProtectionOptions>>().Value,
+        () => DateTime.UtcNow);
 }
 
 if (args.Contains("--privacy-check", StringComparer.OrdinalIgnoreCase))
@@ -328,6 +339,9 @@ static void ConfigureServices(IServiceCollection services, IConfiguration config
     services.Configure<FirewallOptions>(configuration.GetSection(FirewallOptions.SectionName));
     services.Configure<IPv6Options>(configuration.GetSection(IPv6Options.SectionName));
     services.Configure<ProtectionOptions>(configuration.GetSection(ProtectionOptions.SectionName));
+    // The user's choices (admin-only %ProgramData%\ClaudeGuard\user-settings.json) over appsettings.json.
+    services.AddSingleton<IPostConfigureOptions<ProtectionOptions>, UserSettingsOverlay>();
+    services.AddSingleton<IOptionsChangeTokenSource<ProtectionOptions>, UserSettingsChangeTokenSource>();
 
     services.AddHttpClient(nameof(PublicIpValidator));
 

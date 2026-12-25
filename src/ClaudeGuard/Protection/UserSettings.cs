@@ -12,62 +12,183 @@ namespace ClaudeGuard.Protection;
 /// only SYSTEM and Administrators can change: a file anyone else could have written is
 /// ignored, so the file cannot be used to weaken protection.
 /// </summary>
+public sealed record UserSettingsSnapshot(
+    string? RuleCheck,
+    string? Require,
+    IReadOnlyList<string>? Clients,
+    bool? BlockInbound,
+    CustomCoreOptions? CustomCore,
+    string? Problem)
+{
+    public static readonly UserSettingsSnapshot Empty = new(null, null, null, null, null, null);
+
+    /// <summary>The keys the user has chosen (the rest come from appsettings.json).</summary>
+    public IReadOnlyList<string> Chosen => [
+        .. RuleCheck is null ? Array.Empty<string>() : [UserSettings.RuleCheckKey],
+        .. Require is null ? Array.Empty<string>() : [UserSettings.RequireKey],
+        .. Clients is null ? Array.Empty<string>() : [UserSettings.ClientsKey],
+        .. BlockInbound is null ? Array.Empty<string>() : [UserSettings.BlockInboundKey],
+        .. CustomCore is null ? Array.Empty<string>() : [UserSettings.CustomCoreKey]];
+}
+
 public static class UserSettings
 {
     public const string RuleCheckKey = "ruleCheck";
+    public const string RequireKey = "require";
+    public const string ClientsKey = "clients";
+    public const string BlockInboundKey = "blockInbound";
+    public const string CustomCoreKey = "customCore";
+
+    /// <summary>Raised (at most once per file change) when <see cref="CheckForChange"/> sees a new file stamp.</summary>
+    public static event Action? Changed;
 
     public static string FilePath => Path.Combine(ProtectionFiles.Directory, "user-settings.json");
 
     private static readonly object Gate = new();
     private static DateTime _cachedStamp = DateTime.MinValue;
-    private static (string? Value, string? Problem) _cached;
+    private static UserSettingsSnapshot _cached = UserSettingsSnapshot.Empty;
 
     /// <summary>The user's rule-check choice, or null (use appsettings.json). Re-read only when the file changes.</summary>
     public static string? RuleCheck(out string? problem)
     {
+        var current = Current();
+        problem = current.Problem;
+        return current.RuleCheck;
+    }
+
+    /// <summary>All whitelisted settings. Re-read only when the file's stamp changes (one stat call otherwise).</summary>
+    public static UserSettingsSnapshot Current()
+    {
+        bool changed;
+        UserSettingsSnapshot result;
         lock (Gate)
         {
-            DateTime stamp;
-            try
-            {
-                stamp = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                stamp = DateTime.MinValue;
-            }
-
-            if (stamp != _cachedStamp)
+            var stamp = Stamp();
+            changed = stamp != _cachedStamp;
+            if (changed)
             {
                 _cachedStamp = stamp;
-                _cached = stamp == DateTime.MinValue ? (null, null) : Read(RuleCheckKey);
+                _cached = stamp == DateTime.MinValue ? UserSettingsSnapshot.Empty : Read();
             }
 
-            problem = _cached.Problem;
-            return _cached.Value;
+            result = _cached;
+        }
+
+        if (changed)
+        {
+            Changed?.Invoke();
+        }
+
+        return result;
+    }
+
+    /// <summary>Cheap check (one stat call) that raises <see cref="Changed"/> when the file changed: watchdog tick and control requests.</summary>
+    public static void CheckForChange() => Current();
+
+    private static DateTime Stamp()
+    {
+        try
+        {
+            return File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return DateTime.MinValue;
         }
     }
 
-    private static (string?, string?) Read(string key)
+    private static UserSettingsSnapshot Read()
     {
         try
         {
             if (!IsAdminOnly(FilePath, out var why))
             {
-                return (null, $"user-settings.json ignored: {why}");
+                return UserSettingsSnapshot.Empty with { Problem = $"user-settings.json ignored: {why}" };
             }
 
-            var node = JsonNode.Parse(File.ReadAllText(FilePath)) as JsonObject;
-            return node?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? (s, null) : (null, null);
+            return Parse(File.ReadAllText(FilePath));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return (null, $"user-settings.json unreadable ({ex.GetType().Name})");
+            return UserSettingsSnapshot.Empty with { Problem = $"user-settings.json unreadable ({ex.GetType().Name})" };
         }
     }
 
+    /// <summary>Whitelisted keys only; a key with a value of the wrong type is ignored and reported.</summary>
+    public static UserSettingsSnapshot Parse(string json)
+    {
+        JsonObject? root;
+        try
+        {
+            root = JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { MaxDepth = 8 }) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return UserSettingsSnapshot.Empty with { Problem = "user-settings.json unreadable (JsonException)" };
+        }
+
+        if (root is null)
+        {
+            return UserSettingsSnapshot.Empty with { Problem = "user-settings.json is not a JSON object" };
+        }
+
+        var bad = new List<string>();
+        string? Text(string key)
+        {
+            if (root[key] is null) return null;
+            if (root[key] is JsonValue v && v.TryGetValue<string>(out var s)) return s;
+            bad.Add(key);
+            return null;
+        }
+
+        List<string>? clients = null;
+        if (root[ClientsKey] is JsonArray array)
+        {
+            clients = [];
+            foreach (var item in array)
+            {
+                if (item is JsonValue v && v.TryGetValue<string>(out var s)) clients.Add(s);
+                else { bad.Add(ClientsKey); clients = null; break; }
+            }
+        }
+        else if (root[ClientsKey] is not null)
+        {
+            bad.Add(ClientsKey);
+        }
+
+        bool? inbound = null;
+        if (root[BlockInboundKey] is JsonValue b && b.TryGetValue<bool>(out var flag)) inbound = flag;
+        else if (root[BlockInboundKey] is not null) bad.Add(BlockInboundKey);
+
+        CustomCoreOptions? core = null;
+        if (root[CustomCoreKey] is JsonObject c)
+        {
+            try
+            {
+                core = c.Deserialize<CustomCoreOptions>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                bad.Add(CustomCoreKey);
+            }
+        }
+        else if (root[CustomCoreKey] is not null)
+        {
+            bad.Add(CustomCoreKey);
+        }
+
+        return new UserSettingsSnapshot(Text(RuleCheckKey), Text(RequireKey), clients, inbound, core,
+            bad.Count == 0 ? null : $"user-settings.json: ignored {string.Join(", ", bad.Distinct())} (wrong type)");
+    }
+
     /// <summary>Writes one key (merged into the existing file) and makes the file admin-only.</summary>
-    public static void Set(string key, string value, DateTime utc)
+    public static void Set(string key, string value, DateTime utc) => SetMany(new Dictionary<string, JsonNode?> { [key] = value }, utc);
+
+    /// <summary>
+    /// Writes several keys at once (null removes a key: back to appsettings.json), merged
+    /// into the existing file, and makes the file admin-only.
+    /// </summary>
+    public static void SetMany(IReadOnlyDictionary<string, JsonNode?> changes, DateTime utc)
     {
         Directory.CreateDirectory(ProtectionFiles.Directory);
         JsonObject root;
@@ -80,8 +201,20 @@ public static class UserSettings
             root = [];
         }
 
-        root[key] = value;
-        root[key + "ChangedUtc"] = utc.ToString("o");
+        foreach (var (key, value) in changes)
+        {
+            if (value is null)
+            {
+                root.Remove(key);
+                root.Remove(key + "ChangedUtc");
+            }
+            else
+            {
+                root[key] = value.DeepClone();
+                root[key + "ChangedUtc"] = utc.ToString("o");
+            }
+        }
+
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, FilePath, overwrite: true);
@@ -90,6 +223,8 @@ public static class UserSettings
         {
             _cachedStamp = DateTime.MinValue.AddTicks(1); // force a re-read
         }
+
+        CheckForChange();
     }
 
     // Created on first use, on Windows only (the SID types throw elsewhere).

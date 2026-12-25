@@ -87,10 +87,6 @@ public sealed class ProtectionWorker : BackgroundService
 
         using var enforcement = WfpEnforcement.Open(_keys);
         enforcement.BlockInbound = options.BlockInbound;
-        if (options.BlockInbound)
-        {
-            notes.Add("Inbound blocking is on (Protection:BlockInbound): protected apps accept connections from this machine only.");
-        }
 
         enforcementRef = enforcement;
         ForgetRemovedApps(enforcement, [.. registry.Current, .. registry.Lingering]);
@@ -111,7 +107,7 @@ public sealed class ProtectionWorker : BackgroundService
         controllerRef = controller;
         controller.Changed += s =>
         {
-            IReadOnlyList<string> published = [.. notes, .. DiscoveryNotes(monitor, registry)];
+            IReadOnlyList<string> published = [.. notes, .. SettingsNotes(enforcement.BlockInbound), .. DiscoveryNotes(monitor, registry)];
             _latest = new LatestStatus(s, published);
             Publish(s, published);
             owners.Watch(s.Evidence.Owners);
@@ -119,6 +115,29 @@ public sealed class ProtectionWorker : BackgroundService
         };
 
         await controller.StartAsync(stoppingToken).ConfigureAwait(false);
+
+        // Settings changed (user-settings.json through the CLI / tray, or appsettings.json):
+        // path settings are read live at the next verification; inbound blocking is applied
+        // to WFP here (filters added or removed by the lock repair).
+        using var settingsChanged = new Debouncer(TimeSpan.FromMilliseconds(200), async () =>
+        {
+            var current = _options.CurrentValue;
+            if (enforcement.BlockInbound != current.BlockInbound)
+            {
+                enforcement.BlockInbound = current.BlockInbound;
+                _logger.LogWarning("Inbound blocking turned {State} by a settings change", current.BlockInbound ? "on" : "off");
+                await controller.RepairLockAsync("settings changed", stoppingToken).ConfigureAwait(false);
+            }
+
+            _logger.LogInformation("Settings changed: require {Require}; clients {Clients}; rule check {RuleCheck}; inbound blocking {Inbound}; custom core {Custom}",
+                current.Path.Require,
+                current.Path.Clients.Count == 0 ? "all" : string.Join(",", current.Path.Clients),
+                current.Path.RuleCheck,
+                current.BlockInbound,
+                string.IsNullOrWhiteSpace(current.Path.CustomCore.Executable) ? "off" : current.Path.CustomCore.Name);
+            await controller.ReevaluateAsync("settings changed", stoppingToken).ConfigureAwait(false);
+        });
+        using var settingsSubscription = _options.OnChange(_ => settingsChanged.Signal());
 
         // Control pipe for the tray / CLI: the status document is built only when asked.
         using var controlRecheck = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("control request", stoppingToken));
@@ -222,6 +241,7 @@ public sealed class ProtectionWorker : BackgroundService
             var nextHeartbeat = DateTime.UtcNow;
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
+                UserSettings.CheckForChange(); // one stat call; a hand-edited file is picked up here
                 var heartbeatMinutes = Math.Clamp(_options.CurrentValue.HeartbeatMinutes, 0, 1440);
                 if (heartbeatMinutes > 0 && DateTime.UtcNow >= nextHeartbeat)
                 {
@@ -287,6 +307,19 @@ public sealed class ProtectionWorker : BackgroundService
         ProtectionFiles.WriteJournal(journal);
     }
 
+    private static IEnumerable<string> SettingsNotes(bool blockInbound)
+    {
+        if (blockInbound)
+        {
+            yield return "Inbound blocking is on (Protection:BlockInbound): protected apps accept connections from this machine only.";
+        }
+
+        if (UserSettings.Current().Problem is { } problem)
+        {
+            yield return problem;
+        }
+    }
+
     private static IEnumerable<string> DiscoveryNotes(ClaudeAppMonitor? monitor, AppRegistry registry)
     {
         if (monitor is null)
@@ -322,8 +355,12 @@ public sealed class ProtectionWorker : BackgroundService
     private ClaudeGuard.Control.ControlServer? StartControl(Debouncer recheck, List<string> notes)
     {
         var handler = new ClaudeGuard.Control.ControlHandler(
-            status: () => _latest is { } l ? ProtectionFiles.StatusDocument(l.Status, l.Notes) : null,
-            recheck: recheck.Signal,
+            status: () => _latest is { } l ? ProtectionFiles.StatusDocument(l.Status, l.Notes, SettingsReport.From(_options.CurrentValue, UserSettings.Current())) : null,
+            recheck: () =>
+            {
+                UserSettings.CheckForChange(); // a CLI that just wrote the file nudges with a recheck
+                recheck.Signal();
+            },
             setRuleCheck: mode => UserSettings.Set(UserSettings.RuleCheckKey, mode.ToString(), DateTime.UtcNow),
             requestRetry: ClaudeGuard.Adapters.RuleCheckRetry.Request,
             utcNow: () => DateTime.UtcNow,
@@ -347,7 +384,8 @@ public sealed class ProtectionWorker : BackgroundService
         // Adapter evidence is re-verified every few seconds; an unchanged outcome is written
         // and logged at most once a minute (status file freshness), changes at once.
         RunLog.CountCheck();
-        var key = $"{status.State}|{status.Evidence.Fingerprint}|{string.Join(";", status.Evidence.Notes)}|{string.Join(";", status.Problems)}";
+        var o = _options.CurrentValue;
+        var key = $"{status.State}|{status.Evidence.Fingerprint}|{string.Join(";", status.Evidence.Notes)}|{string.Join(";", status.Problems)}|{o.Path.Require}|{string.Join(",", o.Path.Clients)}|{o.Path.RuleCheck}|{o.BlockInbound}|{o.Path.CustomCore.Executable}";
         if (key == _lastPublished && status.Utc - _lastPublishedUtc < TimeSpan.FromSeconds(55))
         {
             return;
@@ -368,7 +406,7 @@ public sealed class ProtectionWorker : BackgroundService
         _lastPublishedUtc = status.Utc;
         try
         {
-            ProtectionFiles.WriteStatus(status, notes);
+            ProtectionFiles.WriteStatus(status, notes, SettingsReport.From(_options.CurrentValue, UserSettings.Current()));
 
             // Keep the inherited tray readable until it is rewritten (v0.3).
             StatusSnapshotStore.Save(new StatusSnapshot
