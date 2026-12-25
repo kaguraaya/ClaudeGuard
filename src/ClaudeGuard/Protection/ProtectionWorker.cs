@@ -1,5 +1,7 @@
 using System.Net.NetworkInformation;
+using System.Text.Json.Nodes;
 using ClaudeGuard.Apps;
+using ClaudeGuard.Diagnostics;
 using ClaudeGuard.Interop;
 using ClaudeGuard.Models;
 using ClaudeGuard.Wfp;
@@ -38,6 +40,7 @@ public sealed class ProtectionWorker : BackgroundService
     {
         var options = _options.CurrentValue;
         var registry = new AppRegistry(options.ProtectedApps);
+        var previousRun = ProtectionFiles.ReadJournal();
         var notes = new List<string>();
         var residue = ProtectionFiles.LegacyResidue();
         if (residue.Count > 0)
@@ -85,6 +88,20 @@ public sealed class ProtectionWorker : BackgroundService
             options.BlockInbound,
             options.HeartbeatMinutes);
 
+        Timeline.Write("service-start", new JsonObject
+        {
+            ["version"] = DiagnosticReport.Version(),
+            ["windows"] = EnvironmentInfo.Windows(),
+            ["previousStop"] = previousRun.LastStartUtc is null ? "first start"
+                : previousRun.LastCleanStopUtc >= previousRun.LastStartUtc ? "clean" : "not clean (crash, power loss or killed)",
+            ["require"] = options.Path.Require.ToString(),
+            ["clients"] = options.Path.Clients.Count == 0 ? "all" : string.Join(",", options.Path.Clients),
+            ["ruleCheck"] = (UserSettings.RuleCheck(out _) ?? options.Path.RuleCheck).ToString(),
+            ["loopback"] = options.Loopback.Mode.ToString(),
+            ["evidenceTtlSeconds"] = options.Path.EvidenceTtlSeconds,
+            ["apps"] = EnvironmentInfo.Apps(registry.Current),
+        });
+
         using var enforcement = WfpEnforcement.Open(_keys);
         enforcement.BlockInbound = options.BlockInbound;
 
@@ -102,7 +119,13 @@ public sealed class ProtectionWorker : BackgroundService
             m => _logger.LogInformation("{Message}", m));
         using var reverify = new Debouncer(TimeSpan.FromMilliseconds(500), () => controller.ReevaluateAsync("network change", stoppingToken));
         using var ownerExit = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("path owner exited", stoppingToken));
-        using var owners = new OwnerWatch(ownerExit.Signal);
+        using var owners = new OwnerWatch(() =>
+        {
+            Timeline.Write("path-owner-exit");
+            ownerExit.Signal();
+        });
+        var decisions = new DecisionLog();
+        var sampler = new ClaudeConnectionSampler(() => registry.Current, () => _latest?.Status, m => _logger.LogWarning("{Message}", m));
         using var expiry = new ExpiryTimer(() => controller.ReevaluateAsync("evidence expired", stoppingToken));
         var wasObserving = false;
         controllerRef = controller;
@@ -111,6 +134,7 @@ public sealed class ProtectionWorker : BackgroundService
             IReadOnlyList<string> published = [.. notes, .. SettingsNotes(enforcement.BlockInbound), .. DiscoveryNotes(monitor, registry)];
             _latest = new LatestStatus(s, published);
             Publish(s, published);
+            decisions.Record(s, registry.Current.Count);
             owners.Watch(s.Evidence.Owners);
             expiry.Schedule(s.Evidence.ExpiresUtc);
             var observing = s.Evidence.Observed is not null;
@@ -147,6 +171,14 @@ public sealed class ProtectionWorker : BackgroundService
                 await controller.RepairLockAsync("settings changed", stoppingToken).ConfigureAwait(false);
             }
 
+            Timeline.Write("settings", new JsonObject
+            {
+                ["require"] = current.Path.Require.ToString(),
+                ["clients"] = current.Path.Clients.Count == 0 ? "all" : string.Join(",", current.Path.Clients),
+                ["ruleCheck"] = current.Path.RuleCheck.ToString(),
+                ["blockInbound"] = current.BlockInbound,
+                ["customCore"] = string.IsNullOrWhiteSpace(current.Path.CustomCore.Executable) ? "off" : "on",
+            });
             _logger.LogInformation("Settings changed: require {Require}; clients {Clients}; rule check {RuleCheck}; inbound blocking {Inbound}; custom core {Custom}",
                 current.Path.Require,
                 current.Path.Clients.Count == 0 ? "all" : string.Join(",", current.Path.Clients),
@@ -181,11 +213,18 @@ public sealed class ProtectionWorker : BackgroundService
         // Network events: Windows' native route / interface / address notifications (a TUN
         // adapter coming up, a route change). Fallback: .NET's address-change event.
         NetworkNotifications? native = null;
-        NetworkAddressChangedEventHandler onAddress = (_, _) => reverify.Signal();
-        NetworkAvailabilityChangedEventHandler onAvailability = (_, _) => reverify.Signal();
+        void OnNetwork()
+        {
+            Timeline.Trigger("network");
+            sampler.InterfacesChanged();
+            reverify.Signal();
+        }
+
+        NetworkAddressChangedEventHandler onAddress = (_, _) => OnNetwork();
+        NetworkAvailabilityChangedEventHandler onAvailability = (_, _) => OnNetwork();
         try
         {
-            native = NetworkNotifications.Start(_ => reverify.Signal());
+            native = NetworkNotifications.Start(_ => OnNetwork());
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
@@ -218,11 +257,13 @@ public sealed class ProtectionWorker : BackgroundService
                 if (change == PowerChange.Resumed)
                 {
                     RunLog.CountResume();
+                    Timeline.Write("resume");
                     _logger.LogInformation("System resumed from sleep: re-verifying now");
                     resumed.Signal();
                 }
                 else
                 {
+                    Timeline.Write("suspend");
                     _logger.LogInformation("System suspending: blocks stay in force while asleep");
                 }
             });
@@ -242,8 +283,9 @@ public sealed class ProtectionWorker : BackgroundService
         using var coreStartedLate = new Debouncer(TimeSpan.FromSeconds(4), () => controller.ReevaluateAsync("proxy core started", stoppingToken));
         using var coreStarts = ProcessStartWatch.TryStart(
             ClaudeGuard.Adapters.SystemSnapshot.InterestingNames,
-            (_, _) =>
+            (_, name) =>
             {
+                Timeline.Trigger("core-start", new JsonObject { ["name"] = name });
                 coreStartedSoon.Signal();
                 coreStartedLate.Signal();
             },
@@ -252,6 +294,29 @@ public sealed class ProtectionWorker : BackgroundService
         {
             notes.Add($"Proxy core start watch unavailable ({coreWatchProblem}); a core restart without a network change is noticed at the next check.");
         }
+
+        // First-use connection counts (D-061): their own 10 s loop, away from the watchdog.
+        var sampling = Task.Run(async () =>
+        {
+            using var sampleTimer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+            try
+            {
+                while (await sampleTimer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+                {
+                    try
+                    {
+                        sampler.Tick();
+                    }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NetworkInformationException or IOException)
+                    {
+                        _logger.LogDebug(ex, "Connection sample skipped");
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, CancellationToken.None);
 
         try
         {
@@ -291,6 +356,8 @@ public sealed class ProtectionWorker : BackgroundService
             journal.LastCleanStopUtc = DateTime.UtcNow;
             ProtectionFiles.WriteJournal(journal);
             LogHeartbeat(startedUtc);
+            await sampling.ConfigureAwait(false);
+            Timeline.Write("service-stop", new JsonObject { ["state"] = _latest?.Status.State.ToString() });
             _logger.LogInformation("WFP backend stopping: permits are released with the dynamic session, blocks stay in force");
         }
     }
@@ -311,6 +378,13 @@ public sealed class ProtectionWorker : BackgroundService
         {
             _logger.LogInformation("Claude executable registered: {App}", added);
         }
+
+        Timeline.Write("apps", new JsonObject
+        {
+            ["added"] = EnvironmentInfo.Apps(change.Added),
+            ["unblocked"] = new JsonArray([.. change.Unblock.Select(g => (JsonNode?)Path.GetFileName(g))]),
+            ["protected"] = registry.Current.Count,
+        });
 
         await controller.AppsChangedAsync("Claude apps changed", ct).ConfigureAwait(false);
         foreach (var gone in change.Unblock)
@@ -378,7 +452,16 @@ public sealed class ProtectionWorker : BackgroundService
             setRuleCheck: mode => UserSettings.Set(UserSettings.RuleCheckKey, mode.ToString(), DateTime.UtcNow),
             requestRetry: ClaudeGuard.Adapters.RuleCheckRetry.Request,
             utcNow: () => DateTime.UtcNow,
-            audit: m => _logger.LogWarning("Control: {Change}", m),
+            audit: m =>
+            {
+                _logger.LogWarning("Control: {Change}", m);
+                Timeline.Write("control", new JsonObject { ["change"] = ControlAuditForTimeline(m) });
+            },
+            mark: label =>
+            {
+                _logger.LogInformation("First-use step mark: {Label}", label);
+                Timeline.Write("mark", new JsonObject { ["label"] = label, ["state"] = _latest?.Status.State.ToString(), ["wouldPermit"] = _latest?.Status.Evidence.Observed?.WouldPermit });
+            },
             ruleCheckMode: () => ClaudeGuard.Adapters.RuleCheckModes.Parse(UserSettings.RuleCheck(out _) ?? _options.CurrentValue.Path.RuleCheck),
             onRequest: UserSettings.CheckForChange, // a CLI that just wrote the file nudges; a change re-evaluates by itself
             setHold: hold =>
@@ -424,7 +507,9 @@ public sealed class ProtectionWorker : BackgroundService
 
         // The file is refreshed once a minute; the log records changes of state, path set or
         // problems only (not of notes such as connection counts): long-run log volume.
-        var logKey = $"{status.State}|{status.Evidence.Fingerprint}|{status.Reason}|{string.Join(";", status.Problems)}";
+        // In observe mode the fingerprint stays the same: what would happen is part of the key.
+        var observed = status.Evidence.Observed is { } od ? $"{od.WouldPermit}|{string.Join(",", od.WouldUse)}|{od.BlockCause}|{string.Join(",", od.Withheld)}" : "";
+        var logKey = $"{status.State}|{status.Evidence.Fingerprint}|{status.Reason}|{string.Join(";", status.Problems)}|{observed}";
         var changed = logKey != _lastLogged;
         _lastLogged = logKey;
         if (changed && status.State != _lastState)
@@ -466,8 +551,16 @@ public sealed class ProtectionWorker : BackgroundService
         else
         {
             _logger.LogInformation("Protection state {State} (generation {Generation}): {Reason}; paths: {Paths}", status.State, status.Generation, status.Reason, status.Evidence.Paths.Count);
+            if (status.Evidence.Observed is { } would)
+            {
+                _logger.LogInformation("Observe mode: without it ClaudeGuard would {Would}", would.WouldPermit ? $"permit {string.Join(", ", would.WouldUse)}" : $"block ({would.BlockCause})");
+            }
         }
     }
+
+    /// <summary>The audit line without who sent it (the timeline holds no user names).</summary>
+    internal static string ControlAuditForTimeline(string audit) =>
+        System.Text.RegularExpressions.Regex.Replace(audit, @" by \S.*? \(pid \d+\)", "");
 
     private ProtectionState? _lastState;
     private string _lastLogged = string.Empty;
@@ -476,7 +569,9 @@ public sealed class ProtectionWorker : BackgroundService
     {
         try
         {
-            _logger.LogInformation("Heartbeat v=1 {Fields:l}", RunLog.Heartbeat(_latest?.Status, startedUtc, ProtectionFiles.LogDirectory));
+            var fields = RunLog.Heartbeat(_latest?.Status, startedUtc, ProtectionFiles.LogDirectory);
+            _logger.LogInformation("Heartbeat v=1 {Fields:l}", fields);
+            Timeline.Write("heartbeat", new JsonObject { ["fields"] = fields });
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {

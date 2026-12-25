@@ -13,6 +13,9 @@ namespace ClaudeGuard.Diagnostics;
 /// status file, plus the read-only proxy observation that <c>--observe-proxy</c> already makes.
 /// Fields are whitelisted. Addresses, networks, controller endpoints, user names and full
 /// paths are removed: a path becomes its file name, and an IP address becomes [IPv4] or [IPv6].
+/// Since v0.3.2 it also carries the first-use timeline with its summary (D-061), version facts
+/// (Windows build, Claude executables by file name and version) and the service log's
+/// warnings and heartbeat summary, so one first-use session gives everything at once.
 /// It contains no chat content, tokens, subscriptions, node settings or browsing data, because
 /// ClaudeGuard never reads them. It changes nothing.
 /// </summary>
@@ -74,7 +77,10 @@ public static partial class DiagnosticReport
             proxies = new JsonObject { ["error"] = ex.GetType().Name };
         }
 
-        var report = Build(status, source, proxies, DateTime.UtcNow, Version(), Environment.OSVersion.Version.ToString());
+        var apps = (status?["enforcement"]?["apps"] as JsonArray ?? []).Select(a => Str(a?["path"])).OfType<string>().ToList();
+        var environment = EnvironmentInfo.Windows();
+        environment["claudeApps"] = EnvironmentInfo.Apps(apps);
+        var report = Build(status, source, proxies, DateTime.UtcNow, Version(), Environment.OSVersion.Version.ToString(), environment, Timeline.ReadAll(), ReadLogs());
         return report.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
@@ -82,7 +88,8 @@ public static partial class DiagnosticReport
         typeof(DiagnosticReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown";
 
     /// <summary>Pure: whitelists and redacts. Every value copied from the status passes through here.</summary>
-    public static JsonObject Build(JsonNode? status, string source, JsonNode? proxies, DateTime nowUtc, string version, string osVersion)
+    public static JsonObject Build(JsonNode? status, string source, JsonNode? proxies, DateTime nowUtc, string version, string osVersion,
+        JsonObject? environment = null, IReadOnlyList<JsonObject>? timeline = null, JsonObject? logs = null)
     {
         var report = new JsonObject
         {
@@ -183,7 +190,71 @@ public static partial class DiagnosticReport
             })])
             : proxies is JsonObject err ? new JsonObject { ["error"] = Str(err["error"]) } : null;
 
+        if (environment is not null)
+        {
+            report["environment"] = Scrub(environment);
+        }
+
+        if (timeline is not null)
+        {
+            report["timelineSummary"] = Scrub(TimelineSummary.Build(timeline));
+            report["timeline"] = new JsonArray([.. timeline.Select(e => Scrub(e))]);
+        }
+
+        if (logs is not null)
+        {
+            report["serviceLog"] = Scrub(logs);
+        }
+
         return report;
+    }
+
+    /// <summary>A deep copy with every string redacted (and user names after "by" removed).</summary>
+    public static JsonNode? Scrub(JsonNode? node) => node switch
+    {
+        JsonValue v when v.TryGetValue<string>(out var text) => JsonValue.Create(Redact(Protection.ProtectionWorker.ControlAuditForTimeline(text))),
+        JsonArray a => new JsonArray([.. a.Select(x => Scrub(x))]),
+        JsonObject o => new JsonObject(o.Select(kv => KeyValuePair.Create(kv.Key, Scrub(kv.Value)))),
+        _ => node?.DeepClone(),
+    };
+
+    /// <summary>
+    /// The service log of the last 14 days: warning and error counts, the last 60 such lines
+    /// (redacted), and the heartbeat summary (memory, handles, CPU over time). Null fields if
+    /// the log folder cannot be read from this account (run the report as administrator).
+    /// </summary>
+    public static JsonObject ReadLogs()
+    {
+        var result = new JsonObject();
+        var lines = new List<string>();
+        try
+        {
+            var dir = new DirectoryInfo(ProtectionFiles.LogDirectory);
+            if (dir.Exists)
+            {
+                foreach (var f in dir.EnumerateFiles("guardian-*.log").Where(f => f.LastWriteTimeUtc > DateTime.UtcNow.AddDays(-14)).OrderBy(f => f.LastWriteTimeUtc))
+                {
+                    using var stream = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var reader = new StreamReader(stream);
+                    while (reader.ReadLine() is { } line)
+                    {
+                        lines.Add(line);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            result["problem"] = $"log folder not readable from this account ({ex.GetType().Name}): run the report as administrator to include it";
+        }
+
+        var warnings = lines.Where(l => l.Contains(" [WRN] ", StringComparison.Ordinal) || l.Contains(" [ERR] ", StringComparison.Ordinal) || l.Contains(" [FTL] ", StringComparison.Ordinal)).ToList();
+        result["lines"] = lines.Count;
+        result["warnings"] = warnings.Count(l => l.Contains(" [WRN] ", StringComparison.Ordinal));
+        result["errors"] = warnings.Count - (int)result["warnings"]!.GetValue<int>();
+        result["lastWarningsAndErrors"] = new JsonArray([.. warnings.TakeLast(60).Select(l => (JsonNode?)(l.Length > 500 ? l[..500] + "…" : l))]);
+        result["heartbeatSummary"] = RunLog.Summarize(RunLog.Parse(lines), TimeSpan.FromMinutes(15));
+        return result;
     }
 
     /// <summary>Removes full paths (file name kept), IPv4 and IPv6 addresses (with prefix lengths) and UNC paths.</summary>

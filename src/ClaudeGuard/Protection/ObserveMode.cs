@@ -155,7 +155,10 @@ public static class ObserveMode
             evidence.HasPath,
             [.. evidence.Paths.Select(ProtectionFiles.Describe)],
             [.. evidence.Withheld.Select(w => w.ToString())],
-            BlockCause.Of(wouldBe));
+            BlockCause.Of(wouldBe))
+        {
+            WouldPaths = evidence.Paths,
+        };
         var note = $"OBSERVE MODE until {period.UntilUtc:u}: protected apps are NOT blocked. Without it ClaudeGuard would "
             + (evidence.HasPath ? $"permit {string.Join(", ", observed.WouldUse)}" : $"block them ({observed.BlockCause})");
         var expires = evidence.ExpiresUtc is { } e && e < period.UntilUtc ? e : period.UntilUtc;

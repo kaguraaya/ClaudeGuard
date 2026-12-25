@@ -4,10 +4,11 @@ using System.Text.Json.Nodes;
 namespace ClaudeGuard.Control;
 
 /// <summary>
-/// <c>ClaudeGuard.exe --observe start [hours] [--yes]</c> | <c>stop</c> | <c>status</c>.
+/// <c>ClaudeGuard.exe --observe start [hours] [--yes]</c> | <c>stop</c> | <c>status</c> | <c>mark TEXT</c>.
 /// Start turns protection off for 1 to 24 hours (default 2), after the risk notice and an
 /// explicit "yes". The service refuses a start from anyone but an elevated administrator.
-/// Stop restores protection and works from any account.
+/// Stop restores protection and works from any account. Mark writes a note into the
+/// first-use timeline ("step 4", "looked wrong"), any account, no effect on protection.
 /// </summary>
 public static class ObserveCli
 {
@@ -56,8 +57,21 @@ public static class ObserveCli
                 request = new JsonObject { ["op"] = ControlProtocol.Status };
                 break;
 
+            case "mark":
+            {
+                var label = string.Join(' ', args.Skip(i + 2).TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)));
+                if (!ControlHandler.ValidMark(label))
+                {
+                    output.WriteLine("Usage: ClaudeGuard.exe --observe mark <text> (1 to 60 letters, digits, spaces or . _ : # - ( ))");
+                    return 2;
+                }
+
+                request = new JsonObject { ["op"] = ControlProtocol.Mark, ["label"] = label };
+                break;
+            }
+
             default:
-                output.WriteLine("Usage: ClaudeGuard.exe --observe start [hours 1-24, default 2] [--yes] | stop | status");
+                output.WriteLine("Usage: ClaudeGuard.exe --observe start [hours 1-24, default 2] [--yes] | stop | status | mark <text>");
                 return 2;
         }
 
@@ -76,6 +90,12 @@ public static class ObserveCli
         {
             output.WriteLine($"Refused ({response["error"]}): {response["message"]}");
             return 1;
+        }
+
+        if (verb == "mark")
+        {
+            output.WriteLine($"Marked in the timeline: {response["marked"]}");
+            return 0;
         }
 
         if (verb == "status")

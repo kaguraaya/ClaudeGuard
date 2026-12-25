@@ -206,4 +206,8 @@ public static class BlockCause
 }
 
 /// <summary>What ClaudeGuard would decide if observe mode were off (paths described, never addresses).</summary>
-public sealed record ObservedDecision(DateTime UntilUtc, bool WouldPermit, IReadOnlyList<string> WouldUse, IReadOnlyList<string> Withheld, string BlockCause);
+public sealed record ObservedDecision(DateTime UntilUtc, bool WouldPermit, IReadOnlyList<string> WouldUse, IReadOnlyList<string> Withheld, string BlockCause)
+{
+    /// <summary>The paths that would be permitted (for the first-use connection counts).</summary>
+    public IReadOnlyList<ClaudeGuard.Wfp.VerifiedPath> WouldPaths { get; init; } = [];
+}

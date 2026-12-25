@@ -258,11 +258,38 @@ try {
     & $Exe --control release | Out-Null
     $again = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Observing" } 15
     Check "observe: resumes after the release while its time is not up" ($again -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+
+    # --- First-use timeline (D-061): decisions, step marks, Claude's connection counts ---
+    $timelineFile = Join-Path $env:ProgramData "ClaudeGuard\timeline.jsonl"
+    function Read-Timeline {
+        if (-not (Test-Path $timelineFile)) { return @() }
+        return @((Get-Content $timelineFile -Raw) -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+    }
+    $out = (& $Exe --observe mark "O6: quit the proxy client") -join "`n"
+    Check "timeline: a first-use step mark is accepted from a plain CLI call (exit 0)" ($LASTEXITCODE -eq 0) $out
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($script:Probe)
+    foreach ($a in @("hold", "127.0.0.1", "$($proxy.Port)", "3000")) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+    $holder = [System.Diagnostics.Process]::Start($psi)
+    $holderLine = $holder.StandardOutput.ReadLine()
+    $counted = Wait-Until { @(Read-Timeline | Where-Object { $_.k -eq "conn" -and $_.established -and (@($_.established.PSObject.Properties.Name) -match "verified proxy port $($proxy.Port)").Count -gt 0 }).Count -gt 0 } 45
+    Check "timeline: the protected app's connection to the verified proxy port is counted by its local end" ($counted -ge 0) "$holderLine | $((Read-Timeline | Where-Object { $_.k -eq 'conn' } | Select-Object -Last 3 | ConvertTo-Json -Depth 5 -Compress))"
+    try { $holder.StandardInput.WriteLine("quit"); [void]$holder.WaitForExit(3000) } catch { }
+    $tl = Read-Timeline
+    $kinds = @($tl | ForEach-Object { $_.k }) | Sort-Object -Unique
+    Check "timeline: service start, decisions with what observe mode would do, the mark and the control change are recorded" (
+        ($kinds -contains "service-start") -and
+        @($tl | Where-Object { $_.k -eq "decision" -and $_.observe -and $_.observe.wouldPermit -eq $true }).Count -gt 0 -and
+        @($tl | Where-Object { $_.k -eq "mark" -and $_.label -eq "O6: quit the proxy client" }).Count -eq 1 -and
+        @($tl | Where-Object { $_.k -eq "control" -and $_.change -match "OBSERVE MODE STARTED" }).Count -gt 0) ($kinds -join ",")
+    $raw = Get-Content $timelineFile -Raw
+    Check "timeline: no full path, user name or IP address in it" ($raw -notmatch '[A-Za-z]:\\\\' -and $raw -notmatch '127\.0\.0\.1' -and $raw -notmatch [regex]::Escape($env:USERNAME)) (($raw -split "`n" | Select-Object -Last 5) -join " ")
     $diag = (& $Exe --feedback-report) -join "`n"
     $diagOk = $LASTEXITCODE -eq 0
     $diagJson = try { $diag | ConvertFrom-Json } catch { $null }
     Check "feedback report: whitelisted report, no full path or address (exit 0)" ($diagOk -and $diagJson -and $diagJson.status.state -eq "Observing" -and $diag -notmatch '[A-Za-z]:\\\\' -and $diag -notmatch '127\.0\.0\.1') $diag
-    $results.diagnoseReport = $diagJson
+    Check "feedback report: carries the timeline summary (the step mark), version facts and the service log" ($diagJson -and @($diagJson.timelineSummary.marks | Where-Object { $_.label -eq "O6: quit the proxy client" }).Count -eq 1 -and $diagJson.environment.dotnet -and $diagJson.serviceLog.lines -gt 0 -and @($diagJson.timeline).Count -gt 0) (($diagJson.timelineSummary | ConvertTo-Json -Depth 4 -Compress))
+    $results.diagnoseReport = $diagJson | Select-Object -Property * -ExcludeProperty timeline
     $out = (& $Exe --observe stop) -join "`n"
     $stopped = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and -not $s.observe } 20
     $o = Probe "127.0.0.1" $other.Port 1000

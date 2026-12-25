@@ -241,6 +241,23 @@ public partial class App : System.Windows.Application
             observe.Visible = !observing;
             observe.Enabled = _lastPolled?.Live == true;
         };
+        // First-use step marks (docs/first-use.md): written into the service's timeline, so the
+        // report shows what happened right after each step. No effect on protection.
+        var marks = new ToolStripMenuItem("First-use: mark the step I am doing now");
+        foreach (var step in ClaudeGuard.Diagnostics.FirstUseSteps.Observe.Concat(ClaudeGuard.Diagnostics.FirstUseSteps.Protect))
+        {
+            if (step == ClaudeGuard.Diagnostics.FirstUseSteps.Protect[0])
+            {
+                marks.DropDownItems.Add(new ToolStripSeparator());
+            }
+
+            marks.DropDownItems.Add(step, null, async (_, _) => await SafeInvokeAsync("Mark step", () => DoMarkAsync(step)));
+        }
+
+        marks.DropDownItems.Add(new ToolStripSeparator());
+        marks.DropDownItems.Add("Something looked wrong just now", null, async (_, _) => await SafeInvokeAsync("Mark step", () => DoMarkAsync(ClaudeGuard.Diagnostics.FirstUseSteps.LookedWrong)));
+        menu.Items.Add(marks);
+        menu.Opening += (_, _) => marks.Enabled = _lastPolled?.Live == true;
         menu.Items.Add("Create a diagnostics report (to read, then share)", null, async (_, _) => await SafeInvokeAsync("Diagnostics report", DoDiagnosticsAsync));
         menu.Items.Add("Restart Service", null, async (_, _) => await SafeInvokeAsync("Restart Service", DoRestartServiceAsync));
         menu.Items.Add("Reapply Protection", null, async (_, _) => await SafeInvokeAsync("Reapply Protection", DoReapplyProtectionAsync));
@@ -658,13 +675,38 @@ public partial class App : System.Windows.Application
         RefreshStatus();
     }
 
-    /// <summary>Writes the whitelisted diagnostics report to a file and opens it, so the user reads it before sharing.</summary>
+    private async Task DoMarkAsync(string label)
+    {
+        try
+        {
+            var response = await ClaudeGuard.Control.ControlClient.SendAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = ClaudeGuard.Control.ControlProtocol.Mark, ["label"] = label });
+            ShowBalloon("ClaudeGuard", response["ok"]?.GetValue<bool>() == true ? $"Marked: {label}" : $"Not marked: {response["message"]}", ToolTipIcon.Info);
+        }
+        catch (ClaudeGuard.Control.ControlException ex)
+        {
+            ShowBalloon("ClaudeGuard", $"The service is not reachable: {ex.Message}", ToolTipIcon.Warning);
+        }
+    }
+
+    /// <summary>
+    /// Writes the whitelisted diagnostics report to a file and opens it, so the user reads it
+    /// before sharing. Made elevated when the user allows it (then the service log is included);
+    /// otherwise from this account.
+    /// </summary>
     private static async Task DoDiagnosticsAsync()
     {
-        var text = await ClaudeGuard.Diagnostics.DiagnosticReport.CollectAsync();
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeGuard");
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, $"diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+        var elevated = await GuardianCliInvoker.RunElevatedAsync($"--feedback-report --out \"{file}\"", TimeSpan.FromSeconds(120));
+        if (elevated.Launched && elevated.ExitCode == 0 && File.Exists(file))
+        {
+            Log.Information("Diagnostics report written (elevated): {File}", file);
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+            return;
+        }
+
+        var text = await ClaudeGuard.Diagnostics.DiagnosticReport.CollectAsync();
         await File.WriteAllTextAsync(file, text);
         Log.Information("Diagnostics report written: {File}", file);
         Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });

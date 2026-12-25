@@ -64,6 +64,114 @@ public static unsafe partial class ListenerTable
     }
 
     /// <summary>
+    /// Every TCP connection (any state but listening) and UDP endpoint with its owning PID, for
+    /// the first-use connection counts (<c>ClaudeConnections</c>). Of the remote side only the
+    /// port of a loopback connection is kept (that is the local proxy's port): remote
+    /// addresses are read by the API but never stored or passed on.
+    /// </summary>
+    public static IReadOnlyList<ConnectionRow> ReadConnections()
+    {
+        var rows = new List<ConnectionRow>();
+        ReadConnectionFamily(AfInet, rows, udp: false);
+        ReadConnectionFamily(AfInet6, rows, udp: false);
+        ReadConnectionFamily(AfInet, rows, udp: true);
+        ReadConnectionFamily(AfInet6, rows, udp: true);
+        return rows;
+    }
+
+    private static void ReadConnectionFamily(int family, List<ConnectionRow> into, bool udp)
+    {
+        var tableClass = udp ? UdpTableOwnerPid : TcpTableOwnerPidAll;
+        uint size = 0;
+        var rc = Table(null, ref size, family, tableClass, udp);
+        if (rc != ErrorInsufficientBuffer && rc != 0)
+        {
+            throw new System.ComponentModel.Win32Exception((int)rc, "GetExtendedTcpTable");
+        }
+
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            size += 1024;
+            var buffer = (byte*)NativeMemory.Alloc(size);
+            try
+            {
+                rc = Table(buffer, ref size, family, tableClass, udp);
+                if (rc == ErrorInsufficientBuffer)
+                {
+                    continue;
+                }
+
+                if (rc != 0)
+                {
+                    throw new System.ComponentModel.Win32Exception((int)rc, "GetExtendedTcpTable");
+                }
+
+                var span = new ReadOnlySpan<byte>(buffer, (int)size);
+                if (udp)
+                {
+                    var list = new List<(IPAddress, ushort, int)>();
+                    ParseUdp(span, family, list);
+                    into.AddRange(list.Select(u => new ConnectionRow(u.Item1, u.Item2, null, ConnState.Udp, u.Item3)));
+                }
+                else
+                {
+                    ParseConnections(span, family, into);
+                }
+
+                return;
+            }
+            finally
+            {
+                NativeMemory.Free(buffer);
+            }
+        }
+
+        throw new InvalidOperationException("GetExtendedTcpTable kept growing");
+    }
+
+    /// <summary>Parses the OWNER_PID_ALL tables with state; listeners are skipped. Internal for tests.</summary>
+    internal static void ParseConnections(ReadOnlySpan<byte> table, int family, List<ConnectionRow> into)
+    {
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(table);
+        var v4 = family == AfInet;
+        var rowSize = v4 ? 24 : 56;
+        for (var i = 0; i < count; i++)
+        {
+            var row = table.Slice(4 + (i * rowSize), rowSize);
+            IPAddress local, remote;
+            ushort localPort, remotePort;
+            uint state;
+            int pid;
+            if (v4)
+            {
+                state = BinaryPrimitives.ReadUInt32LittleEndian(row);
+                local = new IPAddress(row.Slice(4, 4));
+                localPort = PortFromDword(row.Slice(8, 4));
+                remote = new IPAddress(row.Slice(12, 4));
+                remotePort = PortFromDword(row.Slice(16, 4));
+                pid = (int)BinaryPrimitives.ReadUInt32LittleEndian(row.Slice(20, 4));
+            }
+            else
+            {
+                local = new IPAddress(row[..16]);
+                localPort = PortFromDword(row.Slice(20, 4));
+                remote = new IPAddress(row.Slice(24, 16));
+                remotePort = PortFromDword(row.Slice(44, 4));
+                state = BinaryPrimitives.ReadUInt32LittleEndian(row.Slice(48, 4));
+                pid = (int)BinaryPrimitives.ReadUInt32LittleEndian(row.Slice(52, 4));
+            }
+
+            var tcpState = state switch { 2 => ConnState.Listen, 3 => ConnState.SynSent, 5 => ConnState.Established, _ => ConnState.Other };
+            if (tcpState == ConnState.Listen)
+            {
+                continue;
+            }
+
+            into.Add(new ConnectionRow(local, localPort, IPAddress.IsLoopback(remote) ? remotePort : null, tcpState, pid));
+        }
+    }
+
+    /// <summary>
     /// Ports that <c>netsh interface portproxy</c> listens on (iphlpsvc forwards them). Read
     /// from the service's configuration in the registry; empty if none are configured.
     /// </summary>
@@ -330,6 +438,11 @@ public static unsafe partial class ListenerTable
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool CloseHandle(nint handle);
 }
+
+public enum ConnState { Established, SynSent, Other, Listen, Udp }
+
+/// <summary>One connection: local end, the remote port only when the peer is loopback, state, owner.</summary>
+public sealed record ConnectionRow(IPAddress Local, ushort LocalPort, ushort? LoopbackRemotePort, ConnState State, int Pid);
 
 /// <summary>A process handle usable with <see cref="ThreadPool.RegisterWaitForSingleObject(WaitHandle, WaitOrTimerCallback, object?, int, bool)"/>.</summary>
 public sealed class ProcessExitHandle : WaitHandle

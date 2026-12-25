@@ -25,6 +25,7 @@ public static class ControlProtocol
     public const string Hold = "hold";
     public const string Release = "release";
     public const string Observe = "observe";
+    public const string Mark = "mark";
 
     /// <summary>The risk notice shown before observe mode starts (CLI and tray show the same words).</summary>
     public const string ObserveRisk =
@@ -58,17 +59,23 @@ public sealed class ControlHandler(
     Func<RuleCheckMode>? ruleCheckMode = null,
     Action? onRequest = null,
     Action<bool>? setHold = null,
-    Func<int?, DateTime?>? setObserve = null)
+    Func<int?, DateTime?>? setObserve = null,
+    Action<string>? mark = null)
 {
+    /// <summary>A first-use step mark: short text from letters, digits, spaces and . _ : # - ( ) only.</summary>
+    public static bool ValidMark(string? label) =>
+        label is { Length: >= 1 and <= 60 } && label.All(c => char.IsLetterOrDigit(c) || c is ' ' or '.' or '_' or ':' or '#' or '-' or '(' or ')');
+
     /// <summary>An early re-check is honoured at most this often (a local user cannot keep the service busy).</summary>
     public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
 
     private readonly Lock _gate = new();
     private DateTime _lastRecheckUtc = DateTime.MinValue;
+    private DateTime _lastMarkUtc = DateTime.MinValue;
 
     public JsonObject Handle(ReadOnlySpan<byte> request, ControlCaller caller)
     {
-        string? op, mode;
+        string? op, mode, label;
         bool riskAccepted;
         try
         {
@@ -82,6 +89,7 @@ public sealed class ControlHandler(
 
             op = Text(root, "op");
             mode = Text(root, "mode");
+            label = Text(root, "label");
             riskAccepted = root.TryGetProperty("riskAccepted", out var r) && r.ValueKind == JsonValueKind.True;
         }
         catch (JsonException)
@@ -232,8 +240,37 @@ public sealed class ControlHandler(
                 return Ok(new JsonObject { ["observing"] = until is not null, ["untilUtc"] = until?.ToString("o") });
             }
 
+            case ControlProtocol.Mark:
+            {
+                // A note in the first-use timeline ("step 4", "something looked wrong"): any
+                // local user, no effect on protection. Rate-limited like a re-check.
+                if (mark is null)
+                {
+                    return Error("unknown-op", "this service has no first-use timeline");
+                }
+
+                if (!ValidMark(label))
+                {
+                    return Error("bad-request", "label: 1 to 60 letters, digits, spaces or . _ : # - ( )");
+                }
+
+                lock (_gate)
+                {
+                    var now = utcNow();
+                    if (now - _lastMarkUtc < TimeSpan.FromMilliseconds(500))
+                    {
+                        return Error("busy", "one mark per half second");
+                    }
+
+                    _lastMarkUtc = now;
+                }
+
+                mark(label!);
+                return Ok(new JsonObject { ["marked"] = label });
+            }
+
             default:
-                return Error("unknown-op", "op must be status, recheck, rule-check, rule-check-retry, hold, release or observe");
+                return Error("unknown-op", "op must be status, recheck, rule-check, rule-check-retry, hold, release, observe or mark");
         }
     }
 

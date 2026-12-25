@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <VersionPrefix>0.3.1</VersionPrefix>
+    <VersionPrefix>0.3.2</VersionPrefix>
     <VersionSuffix>beta</VersionSuffix>
     <Product>ClaudeGuard</Product>
     <Company>ClaudeGuard contributors</Company>
