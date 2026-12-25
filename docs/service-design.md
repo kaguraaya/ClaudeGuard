@@ -211,6 +211,36 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
+## User settings (`user-settings.json`, settings window)
+
+The user's choices are kept in `%ProgramData%\ClaudeGuard\user-settings.json`:
+`ruleCheck`, `require`, `clients`, `blockInbound` and `customCore`.
+
+Reading:
+- The file is read only if SYSTEM or Administrators own it and nobody else can write it.
+- Only whitelisted keys are read; a value of the wrong type is ignored and reported.
+
+Applying:
+- `UserSettingsOverlay` (an `IPostConfigureOptions<ProtectionOptions>`) puts the choices
+  over `appsettings.json`. A list replaces the configured one whole.
+- `UserSettingsChangeTokenSource` makes `IOptionsMonitor` recompute when the file's stamp
+  changes. That stamp is checked with one stat call on every control request and every
+  watchdog tick; there is no file watcher.
+- On a change the worker applies inbound blocking to WFP at once (lock repair adds or
+  removes the inbound filters) and re-verifies. Path settings are read live by the next
+  verification.
+- Values are not re-checked here: the consumers already fail closed (PathPolicy: invalid =
+  no path; CustomCoreSpec: invalid = core not used).
+
+Writing:
+- `--settings set` checks every value first (the same code the tray uses) and writes
+  atomically. It then re-applies the admin-only ACL and nudges the service through the
+  control pipe.
+- The tray never writes the file itself: it runs that command elevated.
+
+The status reports the settings in force (`settings`) and which keys the user chose
+(`settings.chosen`). The tray uses `chosen` to offer the first network-form choice once.
+
 ## DNS check (read-only, D-025)
 
 `DnsExposureCheck.Assess` runs after each Adapters verification. Its inputs:

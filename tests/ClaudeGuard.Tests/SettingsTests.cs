@@ -143,6 +143,67 @@ public class SettingsTests
         var options = new ProtectionOptions();
         options.Path.Require = "LocalProxy";
         Assert.Equal(0, await SettingsCli.RunAsync(["--settings"], TextReader.Null, output, () => options, () => DateTime.UtcNow));
-        Assert.Contains("\"Require\": \"LocalProxy\"", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("\"require\": \"LocalProxy\"", output.ToString(), StringComparison.Ordinal);
+    }
+}
+
+public class SettingsDraftTests
+{
+    private static readonly SettingsDraft Default = new("Any", [], "Off", false, "Custom", "", "", "", "", 15, [], null);
+
+    [Fact]
+    public void FromStatus_ReadsTheServiceReport()
+    {
+        var report = ClaudeGuard.Protection.SettingsReport.From(
+            new ProtectionOptions { BlockInbound = true, Path = { Require = "Tun", Clients = ["V2rayN"], CustomCore = { Name = "M", Executable = @"C:\c\m.exe", Controller = "pipe:m", ProxyPorts = [7890, 7891] } } },
+            UserSettingsSnapshot.Empty with { Require = "Tun" });
+        var node = System.Text.Json.JsonSerializer.SerializeToNode(report);
+        var d = SettingsDraft.FromStatus(node)!;
+        Assert.Equal("Tun", d.Require);
+        Assert.Equal(["V2rayN"], d.Clients);
+        Assert.True(d.BlockInbound);
+        Assert.Equal("7890,7891", d.CorePorts);
+        Assert.False(d.NetworkFormUnchosen);
+        Assert.Null(SettingsDraft.FromStatus(null));
+    }
+
+    [Fact]
+    public void Assignments_OnlyWhatChanged_AndTheyPassTheCliChecks()
+    {
+        Assert.Empty(SettingsDraft.Assignments(Default with { Chosen = ["require"] }, Default with { Chosen = ["require"] }));
+        // First choice of the default is still recorded.
+        Assert.Equal(["require=any"], SettingsDraft.Assignments(Default, Default with { Chosen = ["require"] }));
+
+        var desired = Default with
+        {
+            Chosen = ["require"],
+            Require = "Tun",
+            Clients = ["ClashVergeRev"],
+            BlockInbound = true,
+            CoreName = "Mine",
+            CoreExecutable = @"C:\Program Files\Core\mihomo.exe",
+            CoreController = "127.0.0.1:9090",
+            CorePorts = "7890 7891",
+        };
+        var args = SettingsDraft.Assignments(Default, desired);
+        Assert.Contains("require=tun", args);
+        Assert.Contains("clients=ClashVergeRev", args);
+        Assert.Contains("block-inbound=on", args);
+        Assert.Contains("custom-core.ports=7890,7891", args);
+        var (changes, error) = SettingsCli.Parse(args, new CustomCoreOptions());
+        Assert.Null(error);
+        Assert.Equal(4, changes.Count);
+
+        // Ticking every client again = all.
+        Assert.Equal(["clients=all"], SettingsDraft.Assignments(Default with { Chosen = ["require"], Clients = ["V2rayN"] }, Default with { Chosen = ["require"], Clients = [.. PathPolicy.KnownClients] }));
+        Assert.Equal(["custom-core=off"], SettingsDraft.Assignments(desired, desired with { CoreExecutable = " " }).Where(a => a.StartsWith("custom", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Matches_ComparesWhatTheServiceReports()
+    {
+        var desired = Default with { Chosen = ["require"], Require = "Tun" };
+        Assert.True(SettingsDraft.Matches(desired with { Chosen = ["require", "clients"] }, desired));
+        Assert.False(SettingsDraft.Matches(Default, desired));
     }
 }

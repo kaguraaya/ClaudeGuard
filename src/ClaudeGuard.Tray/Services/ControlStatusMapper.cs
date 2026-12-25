@@ -5,7 +5,7 @@ using ClaudeGuard.Tray.Models;
 namespace ClaudeGuard.Tray.Services;
 
 /// <summary>What the tray shows, taken from the service's control-pipe status (no decision of its own).</summary>
-public sealed record ControlView(TrayState State, StatusSnapshot? Snapshot, string? RuleCheck, string? Reason, ProtectionDetails? Details = null);
+public sealed record ControlView(TrayState State, StatusSnapshot? Snapshot, string? RuleCheck, string? Reason, ProtectionDetails? Details = null, ClaudeGuard.Protection.SettingsDraft? Settings = null);
 
 /// <summary>
 /// The service's own facts for the status window: the verified paths, the WFP query of the
@@ -79,7 +79,7 @@ public static class ControlStatusMapper
             [.. (status["evidence"]?["notes"] is JsonArray n ? n.Select(Text).OfType<string>() : []), .. (status["notes"] is JsonArray m ? m.Select(Text).OfType<string>() : [])],
             apps is null ? [] : apps.Select(a => Text(a?["path"])).OfType<string>().ToList(),
             Text(status["blockCause"]));
-        return new ControlView(trayState, snapshot, ruleCheck, reason, details);
+        return new ControlView(trayState, snapshot, ruleCheck, reason, details, ClaudeGuard.Protection.SettingsDraft.FromStatus(status["settings"]));
     }
 
     /// <summary>The service republishes its status file at least every minute; older than this is not current.</summary>

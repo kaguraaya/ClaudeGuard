@@ -443,6 +443,52 @@ ARCHITECTURE.md / SECURITY.md
   adapter, configuration, policy, backups, diagnostics) are grouped under **Inherited
   tools**. Most of their settings do not affect the WFP backend.
 
+**Settings window (v0.3).** Open it from the tray menu with **Settings...**. You can
+change, in one place:
+
+- the network form: any verified path, TUN only, or local proxy port only;
+- the approved proxy clients;
+- the rule check;
+- inbound blocking;
+- the user-specified core.
+
+The window also shows the heartbeat interval and runs the read-only privacy check as you.
+
+How changes are applied:
+
+- **Only what you changed is applied**, in one elevated call: one UAC prompt runs
+  `ClaudeGuard.exe --settings set ... --yes`.
+- **Values are checked first.** Each value goes through the same checks as the CLI before
+  the UAC prompt.
+- **Risky changes show a notice and need your Yes.** These are changes that can cut Claude
+  off (TUN only, local proxy only, fewer clients, rule-check Block) and changes that make
+  ClaudeGuard read something new (rule check, user-specified core).
+- **"Applied" means the service confirmed it.** The window says so only when the service
+  reports the new values.
+- **No restart.** The service applies the change at once, including adding or removing
+  the inbound filters.
+- **Storage.** Choices are stored in `%ProgramData%\ClaudeGuard\user-settings.json`. Only
+  SYSTEM and Administrators can change that file; a copy anyone else could have written
+  is ignored. The file survives upgrades. A choice set back to `default` lets
+  `appsettings.json` apply again.
+
+**First choice of the network form.** The default stays "any verified path" (D-045). The
+first time the live service reports that you have not chosen a network form, the tray asks
+once whether you want to choose now. That question is asked once per Windows user, and the
+"already asked" flag is kept in your own `%LOCALAPPDATA%\ClaudeGuard\tray-state.json`.
+
+**From the command line:**
+
+```
+ClaudeGuard.exe --settings                      # settings in force and which ones you chose (JSON)
+ClaudeGuard.exe --settings set require=tun clients=ClashVergeRev,Custom block-inbound=on
+ClaudeGuard.exe --settings set custom-core.executable="C:\Cores\mihomo.exe" custom-core.controller=pipe:mihomo-ctl
+ClaudeGuard.exe --settings set require=default  # back to appsettings.json
+```
+
+One bad value changes nothing. Changing settings needs an elevated prompt. The status
+(`--control status`, status file) reports the settings in force under `settings`.
+
 **What each menu item really does (v0.3 audit).** The tray decides nothing about
 protection: the service's WFP filters do. Its actions are:
 
@@ -450,6 +496,7 @@ protection: the service's WFP filters do. Its actions are:
 |---|---|
 | Open Status | Shows the service's own report: state, verified path(s), the WFP query of the protected apps (how many are blocked outside the path), rule check, last check, and the notes on what was and was not checked. It no longer shows the inherited "VPN healthy / DNS / IPv6 / public IP / country" fields, which the WFP backend does not produce. |
 | Check now | Asks the service to verify again (control pipe). |
+| Settings... | Opens the settings window (above). It shows what the service reports and changes only what you change, after notices and one UAC prompt. |
 | Restart Claude Desktop... | Asks Claude Desktop's window to close and starts it again. Only processes in Claude Desktop's own install folder are touched: never the Claude Code CLI (it shares the name `claude.exe`) and never a process tree. If Desktop does not close, a second dialog asks before forcing it. The Store version cannot be started by path, so you start it from the Start menu. |
 | Restart Service / Reapply Protection | Restarts the service (one UAC prompt). The persistent blocks stay in place while it restarts. |
 | Turn protection off (Claude keeps running)... | Runs `--disable-protection` (one UAC prompt): the service stops and ClaudeGuard's own filters are removed. **Claude is not closed** and can connect directly until protection is turned on again. A declined prompt changes nothing and is reported as such. |

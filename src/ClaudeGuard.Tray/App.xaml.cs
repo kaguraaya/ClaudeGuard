@@ -194,6 +194,7 @@ public partial class App : System.Windows.Application
         var stateLine = new ToolStripMenuItem("Status: ...") { Enabled = false };
         menu.Items.Add(stateLine);
         menu.Items.Add("Check now", null, async (_, _) => await SafeInvokeAsync("Check now", DoCheckNowAsync));
+        menu.Items.Add("Settings...", null, (_, _) => SafeInvoke("Settings", () => OpenSettingsWindow(firstChoice: false)));
         var ruleCheck = new ToolStripMenuItem("Rule check (optional)");
         var ruleItems = new Dictionary<string, ToolStripMenuItem>(StringComparer.OrdinalIgnoreCase)
         {
@@ -381,6 +382,53 @@ public partial class App : System.Windows.Application
         }
 
         _statusWindow?.UpdateFromPoll(polled);
+        OfferFirstNetworkChoice(polled);
+    }
+
+    private SettingsWindow? _settingsWindow;
+
+    private void OpenSettingsWindow(bool firstChoice)
+    {
+        if (_settingsWindow is { IsLoaded: true })
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+
+        _settingsWindow = new SettingsWindow(StatusPoller.PollAsync, firstChoice);
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+    }
+
+    /// <summary>
+    /// Once per Windows user: when the live service reports that no network form has been
+    /// chosen, offer the choice (v4 §3.1, D-045: the default stays Any until the user picks).
+    /// Asked once, whatever the answer; recorded in the user's own tray state file.
+    /// </summary>
+    private void OfferFirstNetworkChoice(PolledStatus polled)
+    {
+        if (!polled.Live || polled.Settings is not { NetworkFormUnchosen: true } || TrayUserState.NetworkFormOffered)
+        {
+            return;
+        }
+
+        TrayUserState.NetworkFormOffered = true;
+        Log.Information("Offering the first network-form choice");
+        var answer = System.Windows.MessageBox.Show(
+            "ClaudeGuard 现在允许任何已验证的路径（TUN 或本机代理端口）承载 Claude。\n" +
+            "你可以改为只允许 TUN（TUN 失效即断网，不回退到系统代理），或只允许本机代理端口。现在选择吗？\n\n" +
+            "ClaudeGuard now lets any verified path (TUN or local proxy port) carry Claude. You can require TUN only " +
+            "(TUN failure = Claude offline, no fall-back to the system proxy) or the local proxy port only. Choose now?\n\n" +
+            "（以后可在托盘菜单 Settings... 中更改 / You can change it later under Settings...）",
+            "ClaudeGuard - Network form",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.Yes);
+        if (answer == MessageBoxResult.Yes)
+        {
+            OpenSettingsWindow(firstChoice: true);
+        }
     }
 
     private void NotifyServiceStoppedUnexpectedly()

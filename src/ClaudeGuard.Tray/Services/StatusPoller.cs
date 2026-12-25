@@ -7,7 +7,7 @@ using Serilog;
 namespace ClaudeGuard.Tray.Services;
 
 /// <param name="Live">True when the state came from the service's control pipe (authenticated), false for the status file.</param>
-public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, ServiceControllerStatus? ServiceStatus, string? RuleCheck = null, string? Reason = null, bool Live = false, ProtectionDetails? Details = null);
+public sealed record PolledStatus(TrayState State, StatusSnapshot? Snapshot, ServiceControllerStatus? ServiceStatus, string? RuleCheck = null, string? Reason = null, bool Live = false, ProtectionDetails? Details = null, ClaudeGuard.Protection.SettingsDraft? Settings = null);
 
 /// <summary>
 /// Computes the Tray's displayed state purely from what the service reports (control pipe,
@@ -46,7 +46,7 @@ public static class StatusPoller
                 new System.Text.Json.Nodes.JsonObject { ["op"] = Control.ControlProtocol.Status },
                 timeout: TimeSpan.FromSeconds(2)).ConfigureAwait(false);
             var view = ControlStatusMapper.Map(response);
-            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: true, view.Details);
+            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: true, view.Details, view.Settings);
         }
         catch (Control.ControlException ex) when (ex.Kind == Control.ControlFailure.Unreachable)
         {
@@ -89,7 +89,7 @@ public static class StatusPoller
             }
 
             var view = ControlStatusMapper.MapStatusFile(File.ReadAllText(path), DateTime.UtcNow);
-            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: false, view.Details);
+            return new PolledStatus(view.State, view.Snapshot, serviceStatus, view.RuleCheck, view.Reason, Live: false, view.Details, view.Settings);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

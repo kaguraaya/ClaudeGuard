@@ -176,6 +176,28 @@ try {
     Check "status: no block cause while permitted" ((Read-Status).blockCause -eq "") (Read-Status).blockCause
     $serviceLog = (Get-ChildItem (Join-Path $env:ProgramData "ClaudeGuard\logs") -Filter "guardian-*.log" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue }) -join "`n"
     Check "sleep/resume notifications registered (powrprof)" ($serviceLog -match "Sleep/resume notifications on")
+
+    # --- Settings (WP-C): one elevated call, applied live, reported in the status ---------
+    $out = (& $Exe --settings set require=tun block-inbound=on --yes) -join "`n"
+    Check "settings: set accepted" ($LASTEXITCODE -eq 0) $out
+    $applied = Wait-Until { $s = Read-Status; $s -and $s.settings.require -eq "Tun" -and $s.blockCause -eq "not-approved" } 15
+    $results.settingsApplied = Read-Status
+    Check "settings: Require=Tun withholds the local proxy port at once (blockCause not-approved)" ($applied -ge 0) ($results.settingsApplied | ConvertTo-Json -Depth 6 -Compress)
+    $results.settingsAppliedMs = if ($applied -ge 0) { $applied } else { $null }
+    $p = Probe "127.0.0.1" $proxy.Port 1000
+    Check "settings: protected app blocked from the proxy port under Require=Tun" (-not $p.ok) $p
+    $inbound = Wait-Until { $s = Read-Status; $s -and @($s.enforcement.apps | Where-Object { $_.inboundBlocked -eq $true }).Count -gt 0 } 15
+    Check "settings: inbound blocking turned on live (no restart)" ($inbound -ge 0)
+    Check "settings: the user's choice is reported" (@((Read-Status).settings.chosen) -contains "require") ((Read-Status).settings | ConvertTo-Json -Compress)
+    $owner = (Get-Acl (Join-Path $env:ProgramData "ClaudeGuard\user-settings.json")).Owner
+    Check "settings: user-settings.json is owned by Administrators/SYSTEM" ($owner -match "Administrators|SYSTEM") $owner
+    $bad = (& $Exe --settings set require=any loopback=off --yes) -join "`n"
+    Check "settings: an unknown key changes nothing (exit 2)" ($LASTEXITCODE -eq 2 -and (Read-Status).settings.require -eq "Tun") $bad
+    & $Exe --settings set require=default block-inbound=default --yes | Out-Null
+    $back = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and @($s.enforcement.apps | Where-Object { $_.inboundBlocked -eq $true }).Count -eq 0 -and @($s.settings.chosen).Count -eq 0 } 20
+    Check "settings: back to defaults re-permits and removes the inbound blocks" ($back -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+    Check "settings: proxy port reachable again" (Probe "127.0.0.1" $proxy.Port).ok
+
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 

@@ -57,4 +57,27 @@ public class ControlStatusMapperTests
         Assert.Equal(TrayState.Fault, noState.State);
         Assert.False(noState.Snapshot!.VpnHealthy);
     }
+
+    [Fact]
+    public void Settings_AreMapped_AndAnUnchosenNetworkFormIsSeen()
+    {
+        var r = Response("Blocked");
+        r["status"]!["settings"] = new JsonObject
+        {
+            ["require"] = "Tun",
+            ["clients"] = new JsonArray("V2rayN"),
+            ["ruleCheck"] = "Warn",
+            ["blockInbound"] = true,
+            ["customCore"] = new JsonObject { ["name"] = "M", ["executable"] = @"C:\c\m.exe", ["controller"] = "pipe:m", ["proxyPorts"] = new JsonArray(7890) },
+            ["heartbeatMinutes"] = 15,
+            ["chosen"] = new JsonArray("clients"),
+        };
+        var s = ControlStatusMapper.Map(r).Settings!;
+        Assert.Equal("Tun", s.Require);
+        Assert.Equal(["V2rayN"], s.Clients);
+        Assert.True(s.BlockInbound);
+        Assert.Equal("7890", s.CorePorts);
+        Assert.True(s.NetworkFormUnchosen);
+        Assert.Null(ControlStatusMapper.Map(Response("Blocked")).Settings); // an older service
+    }
 }

@@ -37,6 +37,16 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Settings window in the tray and `--settings show|set`. They cover the network form,
+  approved clients, rule check, inbound blocking and the user-specified core.
+  - One UAC prompt applies only what changed.
+  - Every value is checked before anything is written.
+  - Changes that can cut Claude off, or that make ClaudeGuard read something new, show a
+    notice first.
+  - The service applies changes live, including inbound filters, and reports the settings
+    in force in its status (`settings`).
+  - The tray offers the first network-form choice once.
+
 - `--privacy-check`: a read-only report of Claude Code's documented telemetry switches.
   It shows where each one is set: environment or user `settings.json`. It reads names
   only, never values and no other key. It changes nothing.
