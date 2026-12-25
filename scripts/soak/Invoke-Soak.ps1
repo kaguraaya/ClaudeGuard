@@ -453,7 +453,7 @@ rules:
     $summaryText = (& $GuardExe --log-summary $LogDir 2>&1) -join "`n"
     $summaryText | Set-Content (Join-Path $OutDir "log-summary-ttl$TtlSeconds.txt") -Encoding utf8
     $beats = if ($summaryText -match 'Heartbeats: (\d+)') { [int]$Matches[1] } else { 0 }
-    $expected = [math]::Floor(($IdleMinutes + $ChurnMinutes) / $heartbeat)
+    $expected = [math]::Max(1, [math]::Floor(($IdleMinutes + $ChurnMinutes) / $heartbeat) - 1)   # first at the first watchdog tick
     $result.log = [ordered]@{
         heartbeatMinutes = $heartbeat; heartbeats = $beats; expectedAtLeast = $expected
         bytes = [long]((Get-ChildItem $LogDir -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum)
