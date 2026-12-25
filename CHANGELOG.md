@@ -37,6 +37,13 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Read-only DNS check (D-025). It reports whether the names Claude looks up can reach DNS
+  servers outside the verified path through the Windows DNS Client: no other DNS servers,
+  the TUN core blocks DNS outside the TUN (Mihomo `strict-route` with `dns-hijack`, read
+  from `/configs`), or names may leak. It adds no requests, changes nothing, and is shown in
+  the status (`dns`) and its notes. The compat CI checks the `/configs` fields on every
+  Mihomo version.
+
 - User-specified core (`Protection:Path:CustomCore`): one Mihomo or sing-box core outside
   Clash Verge Rev and v2rayN, such as another Mihomo GUI or an older FlClash. It is
   identified by its exact executable path and its controller (a named pipe, or a loopback

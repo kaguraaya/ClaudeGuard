@@ -148,6 +148,7 @@ geo-auto-update: false
 find-process-mode: $fpm
 external-controller: 127.0.0.1:$ApiPort
 external-controller-pipe: $Pipe
+tun: { enable: false, strict-route: true, dns-hijack: [ "any:53" ] }
 proxies:
   - { name: up, type: socks5, server: 127.0.0.1, port: $NodePort }
   - { name: my-direct, type: direct }
@@ -266,6 +267,12 @@ try {
                     $m[$cc.label] = [ordered]@{ permitted = $permitted; paths = @($obs.decision.paths); problem = $obs.customCoreProblem; notes = @($notes | Where-Object { $_ -like "Custom core*" }) }
                     if ($cc.expect) {
                         Check "$($cc.label): proxy port permitted through the custom core's own controller" ($permitted -and (@($obs.decision.paths) -contains "loopback proxy port $MixedPort")) $raw
+                        if ($Kind -eq "mihomo") {
+                            # D-025: the DNS check reads tun.strict-route and tun.dns-hijack from /configs.
+                            $ctl = @($obs.observations | Where-Object { $_.Client -eq "Custom" })[0].Controller
+                            $m["$($cc.label)-dns"] = [ordered]@{ strictRoute = $ctl.TunStrictRoute; dnsHijack = $ctl.TunDnsHijack }
+                            Check "$($cc.label): /configs reports tun strict-route and dns-hijack" ($ctl.TunStrictRoute -eq $true -and $ctl.TunDnsHijack -eq $true) ($ctl | ConvertTo-Json -Compress)
+                        }
                     }
                     else {
                         Check "$($cc.label): refused when the controller endpoint is another process's" (-not $permitted -and (@($notes | Where-Object { $_ -like "Custom core 'command line'*controller not available*" }).Count -gt 0)) $raw

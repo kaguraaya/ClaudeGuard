@@ -39,6 +39,8 @@ public sealed class AdapterPathVerifier : IPathVerifier
     private readonly Func<DateTime?> _retryRequestedUtc;
     private readonly Func<(string? Value, string? Problem)> _ruleCheckOverride;
     private readonly Dictionary<ProxyClient, RuleLatch> _latches = [];
+    private readonly Func<IReadOnlyList<DnsInterfaceFact>?> _dnsInterfaces;
+    private (string Key, DateTime At, IReadOnlyList<DnsInterfaceFact>? Facts)? _dnsCache;
 
     /// <summary>A client whose core was seen sending a protected app DIRECT (Block mode).</summary>
     private sealed record RuleLatch(int CorePid, DateTime? CoreStart, string? RulesFingerprint, DateTime SinceUtc, int Direct);
@@ -55,8 +57,10 @@ public sealed class AdapterPathVerifier : IPathVerifier
         Func<IReadOnlyList<LocalEndpoint>>? localEndpoints = null,
         Func<int, string?>? imagePath = null,
         Func<DateTime?>? retryRequestedUtc = null,
-        Func<(string? Value, string? Problem)>? ruleCheckOverride = null)
+        Func<(string? Value, string? Problem)>? ruleCheckOverride = null,
+        Func<IReadOnlyList<DnsInterfaceFact>?>? dnsInterfaces = null)
     {
+        _dnsInterfaces = dnsInterfaces ?? (() => SystemTables.ReadDnsServerCounts()?.Select(i => new DnsInterfaceFact(i.IfIndex, i.Up, i.Loopback, i.DnsServers)).ToList());
         _options = options;
         _snapshot = snapshot is null ? SystemSnapshot.Take : _ => snapshot();
         _listeners = listeners ?? ListenerTable.Read;
@@ -108,7 +112,27 @@ public sealed class AdapterPathVerifier : IPathVerifier
         }
 
         var evidence = Decide(observations, _listeners(), _indexToLuid, ttl, _now(), blocks, PathPolicy.From(options));
-        return ruleNotes.Count == 0 ? evidence : evidence with { Notes = [.. evidence.Notes, .. ruleNotes] };
+        var dns = DnsExposureCheck.Assess(observations, evidence.Paths, DnsFacts(snapshot), _indexToLuid);
+        return evidence with { Notes = [.. evidence.Notes, .. ruleNotes, dns.Note], Dns = dns };
+    }
+
+    /// <summary>
+    /// The interfaces' DNS-server counts, re-read when the adapter set changes or every 5
+    /// minutes (a DHCP change of DNS servers alone shows up within that time). The check is
+    /// a hint, so it does not cost a native call on every verification.
+    /// </summary>
+    private IReadOnlyList<DnsInterfaceFact>? DnsFacts(SystemSnapshot snapshot)
+    {
+        var key = string.Join(";", snapshot.Adapters.Select(a => $"{a.IfIndex}:{a.Up}").Order());
+        var now = _now();
+        if (_dnsCache is { } c && c.Key == key && now - c.At < TimeSpan.FromMinutes(5))
+        {
+            return c.Facts;
+        }
+
+        var facts = _dnsInterfaces();
+        _dnsCache = (key, now, facts);
+        return facts;
     }
 
     /// <summary>

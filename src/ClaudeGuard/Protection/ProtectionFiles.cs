@@ -51,6 +51,12 @@ public static class ProtectionFiles
                 paths = status.Evidence.Paths.Select(Describe).ToList(),
                 notes = status.Evidence.Notes,
             },
+            dns = status.Evidence.Dns is not { } dns ? null : new
+            {
+                verdict = dns.Verdict,
+                otherInterfacesWithDns = dns.OtherInterfacesWithDns,
+                coreBlocksDnsOutsideTun = dns.CoreBlocksDnsOutsideTun,
+            },
             enforcement = status.Enforcement is null ? null : new
             {
                 baseObjectsPresent = status.Enforcement.BaseObjectsPresent,

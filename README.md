@@ -254,6 +254,23 @@ service stalled". It is read-only and needs no test tools.
 **Sleep and wake (v0.3).** Blocks stay in force while the machine sleeps. On wake the
 service re-checks at once, without waiting for a network event, and logs both events.
 
+**DNS check (v0.3, read-only, D-025).** System name lookups are sent by the Windows DNS
+Client service, not by Claude. It may ask the DNS servers of every interface, so the names
+Claude looks up (not its traffic) can reach DNS servers outside the verified path, and
+per-app blocks cannot stop that. The service reports what it sees and changes nothing:
+
+- **No other DNS servers:** no interface outside the verified path has DNS servers.
+- **Blocked by the core:** the TUN core blocks plain DNS outside the TUN. Mihomo reports
+  this as `strict-route` with `dns-hijack`. DNS over HTTPS/TLS sent by Windows itself is not
+  covered.
+- **Names may leak:** other interfaces have DNS servers and the core does not report
+  blocking. In Clash Verge Rev, turning on TUN strict route with DNS hijack prevents this.
+
+It needs no extra requests: it uses the controller answer the service already reads, plus
+one count of DNS servers per interface (re-read when adapters change, or every 5 minutes).
+The status has it under `dns`. Leak behaviour on a real machine is not measured yet (VM
+stage).
+
 **Why blocked (v0.3).** The status gives a reason code (`blockCause`), and the tray shows
 it in words. The codes are: no verified path, path not allowed by your network policy,
 proxy routes DIRECT, rule check, confirming a new path, or fault.

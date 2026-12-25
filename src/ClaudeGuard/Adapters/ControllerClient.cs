@@ -43,6 +43,12 @@ public sealed record ControllerFact(
     /// <summary>The optional rule-level check (null when it is off or the core does not proxy at all).</summary>
     public RuleCheckFact? Rules { get; init; }
 
+    /// <summary>TUN strict route (Mihomo reports tun.strict-route; omitted = off). Null when the controller reports no TUN object (sing-box).</summary>
+    public bool? TunStrictRoute { get; init; }
+
+    /// <summary>Whether TUN DNS hijack is configured (tun.dns-hijack not empty). Null when not reported.</summary>
+    public bool? TunDnsHijack { get; init; }
+
     /// <summary>True when the core forwards through its rules or proxies; false for mode "direct" or a global selection of DIRECT; null if unknown.</summary>
     public bool? RoutesThroughProxy => Mode is null ? null
         : Mode.Equals("direct", StringComparison.OrdinalIgnoreCase) ? false
@@ -72,10 +78,10 @@ public static class ClashApiJson
         }) && version is { Length: > 0 and <= 128 } ? version : null;
     }
 
-    public static (string? Mode, bool? TunEnabled, string? TunDevice, IReadOnlyList<ushort> Ports)? ParseConfigs(ReadOnlySpan<byte> json)
+    public static (string? Mode, bool? TunEnabled, string? TunDevice, IReadOnlyList<ushort> Ports, bool? StrictRoute, bool? DnsHijack)? ParseConfigs(ReadOnlySpan<byte> json)
     {
         string? mode = null, device = null;
-        bool? tun = null;
+        bool? tun = null, strict = null, hijack = null;
         var ports = new List<ushort>();
         var ok = Walk(json, (ref Utf8JsonReader r) =>
         {
@@ -96,12 +102,24 @@ public static class ClashApiJson
             if (!r.ValueTextEquals("tun"u8)) return false;
             r.Read();
             if (r.TokenType != JsonTokenType.StartObject) { r.Skip(); return true; }
+            // Mihomo omits false / empty fields (omitempty): inside a TUN object, absent = off.
+            strict = false;
+            hijack = false;
             while (r.Read() && r.TokenType == JsonTokenType.PropertyName)
             {
-                var which = r.ValueTextEquals("enable"u8) ? 1 : r.ValueTextEquals("device"u8) ? 2 : 0;
+                var which = r.ValueTextEquals("enable"u8) ? 1 : r.ValueTextEquals("device"u8) ? 2 : r.ValueTextEquals("strict-route"u8) ? 3 : r.ValueTextEquals("dns-hijack"u8) ? 4 : 0;
                 r.Read();
                 if (which == 1 && r.TokenType is JsonTokenType.True or JsonTokenType.False) tun = r.GetBoolean();
                 else if (which == 2 && r.TokenType == JsonTokenType.String) device = r.GetString();
+                else if (which == 3 && r.TokenType is JsonTokenType.True or JsonTokenType.False) strict = r.GetBoolean();
+                else if (which == 4 && r.TokenType == JsonTokenType.StartArray)
+                {
+                    // Only whether the list is empty; the entries are not kept.
+                    var depth = r.CurrentDepth;
+                    r.Read();
+                    hijack = r.TokenType != JsonTokenType.EndArray;
+                    while (!(r.TokenType == JsonTokenType.EndArray && r.CurrentDepth == depth) && r.Read()) { }
+                }
                 else r.Skip();
             }
 
@@ -110,7 +128,7 @@ public static class ClashApiJson
 
         if (!ok) return null;
         if (mode is { Length: > 32 }) mode = null;
-        return (mode, tun, string.IsNullOrWhiteSpace(device) || device.Length > 128 ? null : device, ports.Distinct().ToList());
+        return (mode, tun, string.IsNullOrWhiteSpace(device) || device.Length > 128 ? null : device, ports.Distinct().ToList(), strict, hijack);
     }
 
     /// <summary>Only "type" and "now" of one proxy or group; member lists and history are skipped.</summary>
@@ -332,7 +350,11 @@ public sealed class ControllerProbe : IControllerProbe
             var selection = c.Mode is not null && c.Mode.Equals("global", StringComparison.OrdinalIgnoreCase)
                 ? await FollowGlobalAsync(http, ct).ConfigureAwait(false)
                 : SelectionOutcome.NotApplicable;
-            var fact = new ControllerFact(kind, endpoint, serverPid(), version, c.Mode, c.TunEnabled, c.TunDevice, c.Ports, selection);
+            var fact = new ControllerFact(kind, endpoint, serverPid(), version, c.Mode, c.TunEnabled, c.TunDevice, c.Ports, selection)
+            {
+                TunStrictRoute = c.StrictRoute,
+                TunDnsHijack = c.DnsHijack,
+            };
             if (rules is not null && fact.RoutesThroughProxy == true)
             {
                 fact = fact with { Rules = await CheckRulesAsync(http, rules, ct).ConfigureAwait(false) };

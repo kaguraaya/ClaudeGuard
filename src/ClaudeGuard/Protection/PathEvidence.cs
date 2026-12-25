@@ -23,6 +23,9 @@ public sealed record PathEvidence(IReadOnlyList<VerifiedPath> Paths, string Fing
     /// </summary>
     public IReadOnlyList<string> Withheld { get; init; } = [];
 
+    /// <summary>D-025 read-only DNS check (Adapters source); not part of the fingerprint.</summary>
+    public ClaudeGuard.Adapters.DnsExposure? Dns { get; init; }
+
     public static PathEvidence None(string why) => new([], string.Empty, "none", [why]);
 
     public bool HasPath => Paths.Count > 0;

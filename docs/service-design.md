@@ -211,6 +211,23 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
+## DNS check (read-only, D-025)
+
+`DnsExposureCheck.Assess` runs after each Adapters verification. Its inputs:
+- `SystemTables.ReadDnsServerCounts`: per interface, up / loopback and the number of DNS
+  servers, not counting Windows' fec0:0:0:ffff::1-3 placeholders. No addresses are read.
+  It is cached until the adapter set changes, for at most 5 minutes.
+- The controller facts `TunStrictRoute` and `TunDnsHijack` from Mihomo's `/configs`
+  `tun` object. Inside it, omitted means off (Mihomo uses omitempty). sing-box reports no
+  TUN object, so both are null.
+
+The basis is sing-tun's Windows code: with strict route and DNS hijack, it adds WFP
+filters in its own dynamic session that block remote port 53 on interfaces other than the
+TUN. The check produces one verdict and a note in the status, never a block or a system
+change. It is not part of the fingerprint, so it cannot change a permit. A strict DNS
+mode (NRPT, or blocking the DNS Client service by its SID) stays out of scope (D-031). It
+would need the user's decision after VM measurements.
+
 ## User-specified core (`Protection:Path:CustomCore`)
 
 `CustomCoreSpec.From` validates the setting. It accepts:

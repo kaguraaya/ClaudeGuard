@@ -124,6 +124,85 @@ public static unsafe partial class SystemTables
         return null;
     }
 
+    /// <summary>
+    /// Per interface: index, up, loopback, and how many DNS servers Windows has for it (the
+    /// IPv6 placeholders fec0:0:0:ffff::1-3 that Windows sets when none is configured are not
+    /// counted). Addresses are not returned. Null if the call failed or not on Windows.
+    /// </summary>
+    public static List<(uint IfIndex, bool Up, bool Loopback, int DnsServers)>? ReadDnsServerCounts()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        // Skip unicast, anycast and multicast lists; keep DNS servers; include hidden interfaces.
+        const uint flags = 0x1 | 0x2 | 0x4 | 0x100;
+        var size = 16u * 1024;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var buffer = NativeMemory.Alloc(size);
+            try
+            {
+                var rc = GetAdaptersAddresses(0, flags, 0, buffer, ref size);
+                if (rc == ErrorBufferOverflow)
+                {
+                    continue;
+                }
+
+                if (rc == ErrorNoData)
+                {
+                    return [];
+                }
+
+                if (rc != 0)
+                {
+                    return null;
+                }
+
+                var result = new List<(uint, bool, bool, int)>();
+                for (var a = (AdapterAddresses*)buffer; a != null; a = a->Next)
+                {
+                    var count = 0;
+                    // IP_ADAPTER_DNS_SERVER_ADDRESS: Next @8, SOCKET_ADDRESS { sockaddr* @16 }.
+                    for (var d = (byte*)a->FirstDnsServerAddress; d != null && count < 64; d = *(byte**)(d + 8))
+                    {
+                        var sa = *(byte**)(d + 16);
+                        if (sa != null && !IsPlaceholderV6(sa))
+                        {
+                            count++;
+                        }
+                    }
+
+                    var index = (a->Flags & Ipv4Enabled) != 0 ? a->IfIndex : a->Ipv6IfIndex;
+                    result.Add((index, a->OperStatus == IfOperStatusUp, a->IfType == IfTypeSoftwareLoopback, count));
+                }
+
+                return result;
+            }
+            finally
+            {
+                NativeMemory.Free(buffer);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>fec0:0:0:ffff::1, ::2, ::3: Windows' default IPv6 DNS servers when none is configured.</summary>
+    private static bool IsPlaceholderV6(byte* sockaddr)
+    {
+        if (*(ushort*)sockaddr != 23)
+        {
+            return false;
+        }
+
+        var addr = sockaddr + 8;
+        ReadOnlySpan<byte> prefix = [0xfe, 0xc0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0];
+        return new ReadOnlySpan<byte>(addr, 15).SequenceEqual(prefix) && addr[15] is >= 1 and <= 3;
+    }
+
+    private const uint IfTypeSoftwareLoopback = 24;
     private const uint Th32csSnapProcess = 0x2;
     private const uint ErrorBufferOverflow = 111;
     private const uint ErrorNoData = 232;
