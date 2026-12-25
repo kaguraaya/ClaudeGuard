@@ -241,9 +241,11 @@ public sealed class UserSettingsLiveTests : IDisposable
         // Another process writes the file (no in-process notification), then the service checks.
         Directory.CreateDirectory(_dir);
         File.WriteAllText(ClaudeGuard.Protection.UserSettings.FilePath, """{ "require": "Tun", "blockInbound": true }""");
+        ClaudeGuard.Protection.UserSettings.RestrictToAdmins(ClaudeGuard.Protection.UserSettings.FilePath); // as --settings set leaves it
         ClaudeGuard.Protection.UserSettings.CheckForChange();
 
         Assert.True(changes >= 1);
+        Assert.Null(ClaudeGuard.Protection.UserSettings.Current().Problem);
         Assert.Equal("Tun", monitor.CurrentValue.Path.Require);
         Assert.True(monitor.CurrentValue.BlockInbound);
         Assert.Contains("require", ClaudeGuard.Protection.UserSettings.Current().Chosen);

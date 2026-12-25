@@ -231,7 +231,7 @@ public static class UserSettings
     private static SecurityIdentifier System => new(WellKnownSidType.LocalSystemSid, null);
     private static SecurityIdentifier Admins => new(WellKnownSidType.BuiltinAdministratorsSid, null);
 
-    private static void RestrictToAdmins(string path)
+    internal static void RestrictToAdmins(string path)
     {
         if (!OperatingSystem.IsWindows())
         {
