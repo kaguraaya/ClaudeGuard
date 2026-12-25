@@ -91,7 +91,7 @@ public sealed class HoldControlTests
         Assert.True(Call(h, """{"op":"hold"}""")["ok"]!.GetValue<bool>()); // not rate-limited: a hold always applies
         Assert.True(Call(h, """{"op":"release"}""")["ok"]!.GetValue<bool>());
         Assert.Equal([true, true, false], _holds);
-        Assert.Equal(2, _rechecks); // two forced holds; the release falls in the 2 s limit (next check applies it)
+        Assert.Equal(3, _rechecks); // every hold and release re-checks at once, whatever the 2 s limit
         Assert.Contains(_audit, a => a.Contains("engaged by PC\\user", StringComparison.Ordinal));
     }
 

@@ -222,7 +222,7 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
 - While held, `UserHold.Apply` runs last in the verification chain and removes every path (`Withheld` gets `hold`).
 - The controller then revokes the permits by its normal rules, with no new path into WFP.
 - The status reports `blockCause: held` and `hold.sinceUtc`.
-- A hold re-checks at once. A release is applied at the next allowed re-check at the latest.
+- Both a hold and a release re-check at once. The 2 s re-check limit does not apply to them: otherwise a release could wait for the watchdog, found by the lifecycle CI.
 
 **The exit** (`EmergencyExit`, used by the tray and `--emergency-exit`) runs as the user:
 1. It sends `hold` and waits until the live status shows the hold, `allAppsBlocked` and zero permits. If that is not confirmed, nothing is closed.

@@ -163,7 +163,7 @@ public sealed class ControlHandler(
                 }
 
                 audit($"emergency block {(hold ? "engaged" : "released")} by {caller.User ?? "?"} (pid {caller.ProcessId})");
-                TryRecheck(force: hold); // a hold applies at once; a release at the next allowed re-check at the latest
+                TryRecheck(force: true); // both apply at once (a release would otherwise wait for the watchdog when the 2 s limit drops it)
                 return Ok(new JsonObject { ["held"] = hold });
             }
 
