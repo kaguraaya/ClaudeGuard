@@ -4,7 +4,7 @@ name: Comparison experiment
 # group per job. Runs when the experiment itself changes, or by hand.
 on:
   push:
-    branches: [feature/v0.1]
+    branches: ["feature/**"]
     paths:
       - "scripts/experiment/**"
       - ".github/workflows/comparison.yml"

@@ -6,7 +6,7 @@ name: Soak
 # Runs when the soak itself changes (durations from scripts/soak/minutes.txt), or by hand.
 on:
   push:
-    branches: [feature/v0.1]
+    branches: ["feature/**"]
     paths:
       - "scripts/soak/**"
       - ".github/workflows/soak.yml"
