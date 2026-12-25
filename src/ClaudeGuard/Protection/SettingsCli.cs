@@ -150,6 +150,7 @@ public static class SettingsCli
           custom-core.controller=pipe:NAME|127.0.0.1:PORT  custom-core.tun=ALIAS|  custom-core.ports=7890,7891|
           local-networks=192.168.1.0/24,fd00::/8|none|default
           tun-networks=198.18.0.0/16|none|default
+          heartbeat=off|MINUTES (5-1440)|default
         "default" removes your choice (appsettings.json applies again).
         """;
 
@@ -270,6 +271,26 @@ public static class SettingsCli
 
                             core.ProxyPorts = [.. ports.Distinct()];
                             break;
+                    }
+
+                    break;
+
+                case "heartbeat":
+                    if (lower == "default")
+                    {
+                        changes[UserSettings.HeartbeatKey] = new(UserSettings.HeartbeatKey, null, null);
+                    }
+                    else if (lower is "off" or "0")
+                    {
+                        changes[UserSettings.HeartbeatKey] = new(UserSettings.HeartbeatKey, 0, null);
+                    }
+                    else if (int.TryParse(lower, System.Globalization.NumberStyles.None, null, out var heartbeat) && heartbeat is >= 5 and <= 1440)
+                    {
+                        changes[UserSettings.HeartbeatKey] = new(UserSettings.HeartbeatKey, heartbeat, null);
+                    }
+                    else
+                    {
+                        return ([], "heartbeat must be off, a number of minutes from 5 to 1440, or default");
                     }
 
                     break;

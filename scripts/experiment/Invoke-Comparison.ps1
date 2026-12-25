@@ -139,7 +139,9 @@ function Wait-Ready([int]$timeoutMs = 30000, [switch]$CoreOnly) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
         $ok = $script:Core -and -not $script:Core.HasExited -and $script:Server -and -not $script:Server.HasExited -and (Route-ViaTun)
-        if ($ok -and $IsGuard -and -not $CoreOnly) { $s = Read-Status; $ok = $s -and $s.state -eq "PathPermitted" }
+        # Ready = the TUN path itself is permitted again (a still-permitted loopback mixed port made
+        # PathPermitted true at once after "TUN off/on", 15 §D2/D3 S4); same test as the soak.
+        if ($ok -and $IsGuard -and -not $CoreOnly) { $s = Read-Status; $ok = $s -and $s.state -eq "PathPermitted" -and (@($s.evidence.paths) -match '^interface').Count -gt 0 }
         if ($ok) { return [int]$sw.ElapsedMilliseconds }
         Start-Sleep -Milliseconds 100
     }

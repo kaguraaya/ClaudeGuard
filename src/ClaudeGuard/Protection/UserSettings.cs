@@ -28,6 +28,9 @@ public sealed record UserSettingsSnapshot(
     /// <summary>Approved TUN networks (CIDR); null = appsettings.json applies.</summary>
     public IReadOnlyList<string>? TunNetworks { get; init; }
 
+    /// <summary>Heartbeat interval in minutes (0 = off); null = appsettings.json applies.</summary>
+    public int? HeartbeatMinutes { get; init; }
+
     /// <summary>The keys the user has chosen (the rest come from appsettings.json).</summary>
     public IReadOnlyList<string> Chosen => [
         .. RuleCheck is null ? Array.Empty<string>() : [UserSettings.RuleCheckKey],
@@ -36,7 +39,8 @@ public sealed record UserSettingsSnapshot(
         .. BlockInbound is null ? Array.Empty<string>() : [UserSettings.BlockInboundKey],
         .. CustomCore is null ? Array.Empty<string>() : [UserSettings.CustomCoreKey],
         .. LocalNetworks is null ? Array.Empty<string>() : [UserSettings.LocalNetworksKey],
-        .. TunNetworks is null ? Array.Empty<string>() : [UserSettings.TunNetworksKey]];
+        .. TunNetworks is null ? Array.Empty<string>() : [UserSettings.TunNetworksKey],
+        .. HeartbeatMinutes is null ? Array.Empty<string>() : [UserSettings.HeartbeatKey]];
 }
 
 public static class UserSettings
@@ -48,6 +52,7 @@ public static class UserSettings
     public const string CustomCoreKey = "customCore";
     public const string LocalNetworksKey = "localNetworks";
     public const string TunNetworksKey = "tunNetworks";
+    public const string HeartbeatKey = "heartbeatMinutes";
 
     /// <summary>Raised (at most once per file change) when <see cref="CheckForChange"/> sees a new file stamp.</summary>
     public static event Action? Changed;
@@ -173,6 +178,10 @@ public static class UserSettings
         var localNetworks = Strings(LocalNetworksKey);
         var tunNetworks = Strings(TunNetworksKey);
 
+        int? heartbeat = null;
+        if (root[HeartbeatKey] is JsonValue hb && hb.TryGetValue<int>(out var minutes) && minutes is >= 0 and <= 1440) heartbeat = minutes;
+        else if (root[HeartbeatKey] is not null) bad.Add(HeartbeatKey);
+
         bool? inbound = null;
         if (root[BlockInboundKey] is JsonValue b && b.TryGetValue<bool>(out var flag)) inbound = flag;
         else if (root[BlockInboundKey] is not null) bad.Add(BlockInboundKey);
@@ -195,10 +204,11 @@ public static class UserSettings
         }
 
         return new UserSettingsSnapshot(Text(RuleCheckKey), Text(RequireKey), clients, inbound, core,
-            bad.Count == 0 ? null : $"user-settings.json: ignored {string.Join(", ", bad.Distinct())} (wrong type)")
+            bad.Count == 0 ? null : $"user-settings.json: ignored {string.Join(", ", bad.Distinct())} (wrong type or out of range)")
         {
             LocalNetworks = localNetworks,
             TunNetworks = tunNetworks,
+            HeartbeatMinutes = heartbeat,
         };
     }
 

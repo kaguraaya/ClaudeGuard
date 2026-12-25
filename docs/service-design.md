@@ -1,6 +1,6 @@
 # Service design (v0.1, WFP backend)
 
-Status: v0.1.0-dev. Code: `src/ClaudeGuard/Protection/`, `src/ClaudeGuard.Wfp/`.
+Status: v0.3.0-beta (development; CI-verified, not yet on a real desktop). Code: `src/ClaudeGuard/Protection/`, `src/ClaudeGuard.Wfp/`.
 
 ## Objects in WFP
 

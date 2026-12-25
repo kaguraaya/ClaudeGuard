@@ -38,6 +38,8 @@ public sealed class SettingsWindow : Window
     private readonly TextBox _coreTun = new() { ToolTip = "Optional: the TUN adapter alias, if the core does not report it" };
     private readonly TextBox _corePorts = new() { ToolTip = "Optional: proxy ports, comma separated, if the core does not report them" };
     private readonly TextBlock _heartbeat = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly ComboBox _heartbeatChoice = new() { Width = 160, HorizontalAlignment = System.Windows.HorizontalAlignment.Left };
+    private static readonly int[] HeartbeatChoices = [0, 5, 15, 30, 60, 240, 1440];
     private readonly TextBlock _privacy = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _source = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _result = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
@@ -92,7 +94,7 @@ public sealed class SettingsWindow : Window
         var privacyButton = new Button { Content = "Check Claude Code telemetry settings (read-only)", HorizontalAlignment = System.Windows.HorizontalAlignment.Left, Padding = new Thickness(8, 2, 8, 2) };
         privacyButton.Click += async (_, _) => await RunPrivacyCheckAsync();
         panel.Children.Add(Section("Privacy (read-only, runs as you; changes nothing)", privacyButton, _privacy));
-        panel.Children.Add(Section("Long-run log", _heartbeat));
+        panel.Children.Add(Section("Long-run log", Field("Heartbeat", _heartbeatChoice), _heartbeat));
 
         panel.Children.Add(_source);
         panel.Children.Add(_result);
@@ -107,6 +109,15 @@ public sealed class SettingsWindow : Window
         Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 900 };
         Loaded += async (_, _) => await ReloadAsync(firstChoice);
     }
+
+    private static string HeartbeatLabel(int minutes) => minutes switch
+    {
+        0 => "Off",
+        < 60 => $"Every {minutes} min",
+        1440 => "Once a day",
+        _ when minutes % 60 == 0 => $"Every {minutes / 60} h",
+        _ => $"Every {minutes} min",
+    };
 
     private static GroupBox Section(string header, params UIElement[] children)
     {
@@ -178,9 +189,15 @@ public sealed class SettingsWindow : Window
         _coreController.Text = s.CoreController;
         _coreTun.Text = s.CoreTun;
         _corePorts.Text = s.CorePorts;
-        _heartbeat.Text = s.HeartbeatMinutes > 0
-            ? $"Heartbeat every {s.HeartbeatMinutes} min (appsettings.json Protection:HeartbeatMinutes). Read back with ClaudeGuard.exe --log-summary."
-            : "Heartbeat off (appsettings.json Protection:HeartbeatMinutes = 0).";
+        _heartbeatChoice.Items.Clear();
+        foreach (var m in HeartbeatChoices.Union(s.HeartbeatMinutes > 0 ? [s.HeartbeatMinutes] : []).Order())
+        {
+            _heartbeatChoice.Items.Add(new ComboBoxItem { Content = HeartbeatLabel(m), Tag = m });
+        }
+
+        _heartbeatChoice.SelectedItem = _heartbeatChoice.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == Math.Max(0, s.HeartbeatMinutes));
+        _heartbeat.Text = "One line with uptime, memory and handle figures in the service's own log (about 30 KB a day at 15 min). "
+            + "Read back with ClaudeGuard.exe --log-summary. It records no network activity or Claude content.";
     }
 
     private SettingsDraft? Desired(SettingsDraft current)
@@ -208,6 +225,7 @@ public sealed class SettingsWindow : Window
             Clients = clients,
             RuleCheck = _ruleBlock.IsChecked == true ? "Block" : _ruleWarn.IsChecked == true ? "Warn" : "Off",
             BlockInbound = _inbound.IsChecked == true,
+            HeartbeatMinutes = _heartbeatChoice.SelectedItem is ComboBoxItem { Tag: int heartbeat } ? heartbeat : current.HeartbeatMinutes,
             LocalNetworks = _localNetworks.Text,
             TunNetworks = _tunNetworks.Text,
             CoreName = _coreName.Text,

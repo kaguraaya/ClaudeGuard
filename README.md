@@ -11,22 +11,37 @@ It is a fork of [ClaudeVpnGuardian](https://github.com/adibtavakolizade71/Claude
 are kept.
 
 > [!WARNING]
-> **Status: v0.1.0-dev, not ready for real protection.** The service now runs the new
-> per-application WFP backend by default (see [Current behaviour](#current-behaviour-v010-dev)).
-> The v0.2 parts are on by default but have not yet been tried against the real client
-> GUIs (only against their official cores, in CI): automatic discovery of Claude Desktop /
-> Claude Code (`Protection:Discovery:Enabled`) and proxy adapters
-> (`Protection:Path:Source = "Adapters"`: evidence read from Clash Verge Rev / Mihomo and
-> v2rayN). If an adapter cannot read your client (for example a named-pipe permission it
-> does not expect), Claude stays blocked and `--status` says why; you can fall back to
-> `"Source": "Configured"` with your TUN alias or proxy port. A comparison against the
-> proxy clients alone and a Windows Firewall rule is summarised under
-> [Comparison experiment](#comparison-experiment-v02).
-> The inherited upstream kill switch (rewrites DNS, disables IPv6, flips firewall
-> defaults, kills Claude) is still in the code but runs only if you set
-> `Protection:Backend` to `Legacy`; it will be removed.
+> **Status: v0.3.0-beta (development), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
+> - If an adapter cannot read your proxy client, Claude stays blocked and `--status` says why. You can fall back to `"Source": "Configured"` with your TUN alias or proxy port.
+> - See [What is verified and what is not](#what-is-verified-and-what-is-not-v030-beta) before relying on it.
+> - The inherited upstream kill switch (it rewrites DNS, disables IPv6, flips firewall defaults and kills Claude) runs only if you set `Protection:Backend` to `Legacy`. It will be removed.
 
-## Current behaviour (v0.1.0-dev)
+## What is verified and what is not (v0.3.0-beta)
+
+**Verified in CI, on every push.** This uses Windows Server 2025 runners with the real service, real WFP and stand-in Claude programs:
+- Lock first and fail closed. Blocks persist across a stop, a crash or a reboot of the service.
+- A permit only for a verified path, and its revocation when the path changes.
+- Truthful status.
+- Every setting applied live: network form, clients, rule check, inbound blocking, custom core, approved networks, heartbeat.
+- Emergency block and exit: block first, protected paths only, a forced end only when asked.
+- Install, uninstall and recovery scripts.
+- Rule check compatibility with 9 Mihomo / sing-box versions.
+
+**Fault injection.** Each soak run injects these faults: core crash, `mode direct`, a more specific route through the physical NIC, a new Claude version folder, TUN off, and upstream down. Every fault recovered, with 0 direct connections. The longest continuous run is 5.5 h, at about 0.2 % of one core while idle and 12–25 MB of private memory.
+
+**Not verified yet** (v0.4.0-rc, on a Windows 11 VM or a real machine):
+- **Real Claude installs:** Claude Desktop (MSIX and older Squirrel installs) and Claude Code CLI installs. This covers discovery, auto-update without gaps, and the copy of Claude Code bundled in Desktop's Code tab. It also covers how Desktop reacts to a close request in the emergency exit: it may minimise to the tray and then needs the forced end.
+- **Real proxy client GUIs:** Clash Verge Rev (including the Mihomo Service mode named-pipe permissions) and v2rayN. CI only used their cores.
+- **The tray in a desktop session:** the settings window, the first-run choice, emergency exit and release. They are rendered off-screen in CI but have never been clicked.
+- **Leak behaviour on a real install:** DNS through the shared DNS Client (D-025) and Claude's own listeners (D-026).
+- **Approved networks** were tested on a single-NIC runner only. Wi-Fi changes, several NICs, VPN stacking and IPv6-only networks are untested.
+- **Real sleep, hibernate and resume.**
+- **Runs of 24 h and 72 h.**
+- **Installer signing.**
+
+Approved networks check addresses on this computer only and cannot prove the public exit. An external exit check is not implemented: it would be a resident external request and needs a separate decision.
+
+## Current behaviour
 
 - **Lock first.** At start the service adds persistent WFP block filters for every
   Claude executable discovery finds and every one in `Protection:ProtectedApps` (IPv4 and IPv6), under ClaudeGuard's own
@@ -342,8 +357,8 @@ Not covered yet: the real client GUIs, Xray TUN, IPv6, sleep and network changes
 |---|---|
 | v0.1.0-dev | .NET 10, rename, CI; Windows Filtering Platform (WFP) enforcement that stays in force while healthy and fails closed; real (queried, not assumed) protection state; crash-safe journal; test probe and Windows integration tests |
 | v0.2.0-dev | Clash Verge Rev / Mihomo and v2rayN adapters (sing-box TUN, Xray + sing-box TUN, Xray TUN, plain proxy); native network events; Claude Desktop / CLI identity (discovery, pre-registration, update without gaps, process-start fallback) |
-| v0.3.0-beta | Full IPv4/IPv6/DNS/route/forwarding diagnostics, authenticated local IPC, lightweight tray, recovery and uninstall |
-| v0.4.0-rc | Long-run, fault-injection and performance testing, installer, signing/integrity |
+| v0.3.0-beta | Network policy and failure handling (network form, clients, sleep/resume, block causes); emergency block and exit; settings window; custom core; DNS exposure check; approved networks (local); privacy check; long-run log. Done, CI-verified (see above) |
+| v0.4.0-rc | Feature freeze. Windows 11 VM: real Claude installs and proxy GUIs, D-025/D-026, install/upgrade/uninstall without residue, 24 h / 72 h runs, installer signing and integrity, final security review |
 | v1.0.0 | Stable release with a verified compatibility matrix |
 
 Principles: fail closed; only Claude's own processes are restricted by default;
@@ -728,26 +743,7 @@ sc.exe qfailure ClaudeGuard
 
 ## A note on how this was tested
 
-Non-elevated smoke tests during development confirmed the service bootstraps, binds
-config, enumerates adapters, and reaches every guard service's code path without
-throwing - but a non-elevated context cannot exercise the actual privileged mutations
-(netsh DNS changes, `Disable-NetAdapterBinding`, `Set-NetFirewallProfile`,
-`New-NetFirewallRule`, the `HNetCfg.FwPolicy2` COM `Rules.Add`, and the WMI
-process-start watcher all require elevation and failed cleanly with access-denied
-errors when run non-elevated - which is expected and is not itself a bug).
+All testing so far is automated, on GitHub Actions Windows runners. Unit tests run on Linux. Integration tests cover the real service, real WFP filters, stand-in Claude programs and the official proxy cores. Nothing has been tried on a real desktop with real Claude installs or proxy GUIs yet: see [What is verified and what is not](#what-is-verified-and-what-is-not-v030-beta).
 
-One real side effect worth knowing about, discovered during that testing: process
-termination does **not** require elevation for same-user processes, so a non-elevated
-test run with the default `ProcessNames: ["Claude", "node"]` config **will** close any
-currently-running Claude Desktop instance on the machine it's run on (Electron apps
-like Claude Desktop typically show up as a dozen-odd same-named processes - one main
-process plus renderer/GPU/utility children - all of which get terminated). Keep that
-in mind if you ever run the built executable directly outside of the Windows Service
-context - the single-instance guard prevents two copies running *together*, but does
-not prevent a standalone run from affecting real, currently-running Claude processes
-on whatever machine it's run on.
+The inherited upstream backend (`Protection:Backend = Legacy`) is different. It kills same-user Claude processes without elevation, so running a Legacy build directly would close a running Claude Desktop. The default WFP backend never ends a process; only the user-confirmed emergency exit can, and it runs as you.
 
-The elevated install/start/stop/firewall/DNS-restore verification in the checklist
-above - including the VPN-client-never-blocked fix specifically - has not been run
-against a live VPN client on real hardware and should be done by an administrator,
-with the actual VPN client configured, before relying on this in production.

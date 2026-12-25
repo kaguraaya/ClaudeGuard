@@ -93,6 +93,11 @@ public sealed record SettingsDraft(
             list.Add($"block-inbound={(desired.BlockInbound ? "on" : "off")}");
         }
 
+        if (current.HeartbeatMinutes != desired.HeartbeatMinutes)
+        {
+            list.Add(desired.HeartbeatMinutes <= 0 ? "heartbeat=off" : $"heartbeat={desired.HeartbeatMinutes}");
+        }
+
         if (Normalize(current.LocalNetworks) != Normalize(desired.LocalNetworks))
         {
             list.Add($"local-networks={(Normalize(desired.LocalNetworks) is { Length: > 0 } local ? local : "none")}");

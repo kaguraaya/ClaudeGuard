@@ -101,3 +101,32 @@ public sealed class NetworkScopeTests
             SettingsCli.Parse(["local-networks=192.168.1.23/24,fd12:3456::1/24,1.2.3.4/0"], new CustomCoreOptions()).Changes[0].Value!.ToJsonString());
     }
 }
+
+public sealed class HeartbeatSettingTests
+{
+    [Fact]
+    public void File_Cli_Overlay_AndDraft_AgreeOnTheHeartbeat()
+    {
+        var s = UserSettings.Parse("""{ "heartbeatMinutes": 60, "localNetworks": ["192.168.1.0/24"] }""");
+        Assert.Equal(60, s.HeartbeatMinutes);
+        Assert.Contains(UserSettings.HeartbeatKey, s.Chosen);
+        Assert.Null(UserSettings.Parse("""{ "heartbeatMinutes": 99999 }""").HeartbeatMinutes);
+        Assert.NotNull(UserSettings.Parse("""{ "heartbeatMinutes": 99999 }""").Problem);
+
+        var options = new ProtectionOptions();
+        UserSettingsOverlay.Apply(options, s);
+        Assert.Equal(60, options.HeartbeatMinutes);
+        Assert.Equal(["192.168.1.0/24"], options.Path.LocalNetworks);
+
+        Assert.Equal(0, SettingsCli.Parse(["heartbeat=off"], new CustomCoreOptions()).Changes[0].Value!.GetValue<int>());
+        Assert.Equal(240, SettingsCli.Parse(["heartbeat=240"], new CustomCoreOptions()).Changes[0].Value!.GetValue<int>());
+        Assert.Null(SettingsCli.Parse(["heartbeat=default"], new CustomCoreOptions()).Changes[0].Value);
+        Assert.NotNull(SettingsCli.Parse(["heartbeat=1"], new CustomCoreOptions()).Error); // too chatty
+        Assert.NotNull(SettingsCli.Parse(["heartbeat=-5"], new CustomCoreOptions()).Error);
+
+        var draft = new SettingsDraft("Any", [], "Off", false, "Custom", "", "", "", "", 15, ["require"], null);
+        Assert.Equal(["heartbeat=off"], SettingsDraft.Assignments(draft, draft with { HeartbeatMinutes = 0 }));
+        Assert.Equal(["heartbeat=60"], SettingsDraft.Assignments(draft, draft with { HeartbeatMinutes = 60 }));
+        Assert.Null(SettingsCli.Parse(SettingsDraft.Assignments(draft, draft with { HeartbeatMinutes = 60 }), new CustomCoreOptions()).Error);
+    }
+}

@@ -253,6 +253,14 @@ try {
     $back = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and -not ($s.evidence.notes -match "Approved networks") } 15
     Check "approved networks: back to default (not checked)" ($back -ge 0)
 
+    # --- Heartbeat interval from the settings (all v0.3 settings changeable in the UI) ---
+    $out = (& $Exe --settings set heartbeat=60 --yes) -join "`n"
+    $hb = Wait-Until { $s = Read-Status; $s -and $s.settings.heartbeatMinutes -eq 60 -and ($s.settings.chosen -contains "heartbeatMinutes") } 15
+    Check "heartbeat: the running service uses the interval from the settings" ($hb -ge 0) "$out | $(Get-Content $StatusFile -Raw)"
+    & $Exe --settings set heartbeat=default --yes | Out-Null
+    $hbBack = Wait-Until { $s = Read-Status; $s -and $s.settings.heartbeatMinutes -eq 15 -and -not ($s.settings.chosen -contains "heartbeatMinutes") } 15
+    Check "heartbeat: back to the default" ($hbBack -ge 0)
+
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 

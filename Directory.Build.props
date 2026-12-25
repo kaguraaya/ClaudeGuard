@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <VersionPrefix>0.1.0</VersionPrefix>
-    <VersionSuffix>dev</VersionSuffix>
+    <VersionPrefix>0.3.0</VersionPrefix>
+    <VersionSuffix>beta</VersionSuffix>
     <Product>ClaudeGuard</Product>
     <Company>ClaudeGuard contributors</Company>
     <Copyright>Copyright (c) 2026 ClaudeVpnGuardian contributors; Copyright (c) 2026 ClaudeGuard contributors</Copyright>

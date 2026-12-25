@@ -27,6 +27,7 @@ public sealed class UserSettingsOverlay(Func<UserSettingsSnapshot> snapshot) : I
         if (user.CustomCore is { } core) options.Path.CustomCore = core;
         if (user.LocalNetworks is { } local) options.Path.LocalNetworks = [.. local];
         if (user.TunNetworks is { } tun) options.Path.TunNetworks = [.. tun];
+        if (user.HeartbeatMinutes is { } heartbeat) options.HeartbeatMinutes = heartbeat;
     }
 }
 

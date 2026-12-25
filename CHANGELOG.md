@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - ClaudeGuard 0.1.0-dev
+## [Unreleased] - ClaudeGuard 0.3.0-beta (development)
 
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
@@ -44,6 +44,9 @@ at 0.1.0; entries below this one are the upstream project's history.
   - The inherited backups window stays, shown only when backups exist.
 
 ### Added (v0.3)
+
+- The heartbeat interval can be changed in the settings window and with `--settings set heartbeat=off|MINUTES|default`. With this, every v0.3 setting can be changed in the UI.
+- The version is now 0.3.0-beta. The README lists what is verified (CI) and what is not yet (VM stage).
 
 - `--privacy-check` (and the settings window) also reports two facts about this computer, read-only:
   - known third-party usage tools (`ccusage`, Claude Code Usage Monitor): found only, never run or read;

@@ -1,6 +1,6 @@
 # Local connections (loopback) policy
 
-Status: implemented in `ClaudeGuard.Wfp` (v0.1.0-dev).
+Status: implemented in `ClaudeGuard.Wfp` (since v0.1; current: v0.3.0-beta).
 Decision records: D-020/D-024 (the "middle route", now the Balanced compatibility mode) and
 D-027 (2026-12-22): **Strict is the default**; Balanced must be chosen explicitly and its
 limitations are shown when it is.
