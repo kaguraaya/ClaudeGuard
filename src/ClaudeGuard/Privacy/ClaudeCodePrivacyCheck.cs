@@ -13,6 +13,15 @@ public sealed record PrivacySwitch(string Variable, string Stops, IReadOnlyList<
 
 public sealed record PrivacyReport(IReadOnlyList<PrivacySwitch> Switches, string? SettingsProblem, IReadOnlyList<string> Notes)
 {
+    /// <summary>Known third-party usage tools found on this computer (G part 2: found, never run or read).</summary>
+    public IReadOnlyList<ThirdPartyTool> ThirdPartyTools { get; init; } = [];
+
+    /// <summary>Windows location consent (read-only); null when not readable (not Windows).</summary>
+    public LocationStatus? Location { get; init; }
+
+    /// <summary>Plain-language lines for the tools and the location status.</summary>
+    public IReadOnlyList<string> LocalNotes { get; init; } = [];
+
     public bool TelemetryOff => Switches.Any(s => s.IsSet && s.Variable is ClaudeCodePrivacyCheck.DisableTelemetry or ClaudeCodePrivacyCheck.DisableNonessential);
     public bool ErrorReportsOff => Switches.Any(s => s.IsSet && s.Variable is ClaudeCodePrivacyCheck.DisableErrorReporting or ClaudeCodePrivacyCheck.DisableNonessential);
 }
@@ -43,12 +52,14 @@ public static class ClaudeCodePrivacyCheck
     public static PrivacyReport Run()
     {
         var (fromSettings, problem) = ReadSettingsEnv(SettingsPath());
+        var tools = LocalPrivacyFacts.FindTools(LocalPrivacyFacts.ToolDirectories(), File.Exists);
+        var location = LocalPrivacyFacts.ReadLocation();
         return Assess(
             name => Environment.GetEnvironmentVariable(name),
             name => OperatingSystem.IsWindows() ? Registry.GetValue(@"HKEY_CURRENT_USER\Environment", name, null) as string : null,
             name => OperatingSystem.IsWindows() ? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", name, null) as string : null,
             fromSettings,
-            problem);
+            problem) with { ThirdPartyTools = tools, Location = location, LocalNotes = LocalPrivacyFacts.Notes(tools, location) };
     }
 
     /// <summary>%CLAUDE_CONFIG_DIR%\settings.json if set, else %USERPROFILE%\.claude\settings.json.</summary>

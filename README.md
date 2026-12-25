@@ -281,6 +281,11 @@ key; that file can hold gateway tokens. It changes nothing and only explains how
 them off. The service never runs it. Project and managed settings are not read. Claude
 Desktop has no documented switch.
 
+The same check also reports two facts about this computer (G part 2), read-only:
+
+- **Third-party usage tools.** It reports whether `ccusage` (npm) or Claude Code Usage Monitor (`claude-monitor`, `cmonitor` and similar) is installed. It only checks whether the command exists on PATH or in npm's global folder: nothing is run, and none of their data is read. Such tools are not protected Claude programs, so ClaudeGuard does not control their network access.
+- **Windows location.** It reads the consent values Windows stores for location services, apps, desktop apps and any Claude entry, and reports a desktop app by its file name only. ClaudeGuard neither changes nor fakes location. A website still sees the IP address of your network exit, whatever these settings are.
+
 **Why blocked (v0.3).** The status gives a reason code (`blockCause`), and the tray shows
 it in words. The codes are: no verified path, path not allowed by your network policy,
 proxy routes DIRECT, rule check, confirming a new path, or fault.

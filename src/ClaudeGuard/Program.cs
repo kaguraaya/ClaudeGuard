@@ -117,6 +117,13 @@ if (args.Contains("--privacy-check", StringComparer.OrdinalIgnoreCase))
         Console.WriteLine($"  - {note}");
     }
 
+    Console.WriteLine();
+    Console.WriteLine("This computer (read-only; nothing is run, read from these tools, or changed):");
+    foreach (var note in privacy.LocalNotes)
+    {
+        Console.WriteLine($"  - {note}");
+    }
+
     return 0;
 }
 

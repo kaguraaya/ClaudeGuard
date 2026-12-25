@@ -45,6 +45,10 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- `--privacy-check` (and the settings window) also reports two facts about this computer, read-only:
+  - known third-party usage tools (`ccusage`, Claude Code Usage Monitor): found only, never run or read;
+  - Windows location consent: ClaudeGuard neither changes nor fakes it.
+
 - Approved networks, local step (WP-F): `local-networks` and `tun-networks` (CIDR), in the settings window and in `--settings`.
   - They only remove permits.
   - Addresses are compared on this computer, never logged, with no external request.

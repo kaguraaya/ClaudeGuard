@@ -134,6 +134,20 @@ jobs:
           $o = $text | ConvertFrom-Json
           if (-not $o.ErrorReportsOff -or $o.TelemetryOff) { throw 'switch state wrong' }
           if (@(($o.Switches | Where-Object Variable -eq 'DISABLE_ERROR_REPORTING').SetIn) -notcontains 'UserSettings') { throw 'settings.json source not found' }
+          # G part 2: a planted usage-tool command is found but never run; location consent is read.
+          $tools = Join-Path $env:RUNNER_TEMP 'usage-tools'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          $marker = Join-Path $tools 'ran.txt'
+          "@echo ran> `"$marker`"" | Set-Content (Join-Path $tools 'ccusage.cmd')
+          $env:PATH = "$tools;$env:PATH"
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --privacy-check --json
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $o = ($out -join "`n") | ConvertFrom-Json
+          $o.LocalNotes
+          if (@($o.ThirdPartyTools | Where-Object Command -eq 'ccusage').Count -ne 1) { throw 'planted ccusage not found' }
+          if (Test-Path $marker) { throw 'the tool was run' }
+          if ($null -eq $o.Location) { throw 'location status not read on Windows' }
+          if (-not (($o.LocalNotes -join ' ') -match 'neither changes nor fakes location')) { throw 'location note missing' }
       - name: Claude discovery smoke test (no Claude installed on the runner)
         shell: pwsh
         run: |

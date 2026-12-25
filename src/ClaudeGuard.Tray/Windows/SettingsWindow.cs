@@ -316,7 +316,7 @@ public sealed class SettingsWindow : Window
             {
                 var telemetry = o["TelemetryOff"]?.GetValue<bool>() == true ? "off" : "on";
                 var errors = o["ErrorReportsOff"]?.GetValue<bool>() == true ? "off" : "on";
-                var notes = o["Notes"] is JsonArray n ? string.Join("\n", n.Select(x => "- " + x?.GetValue<string>())) : "";
+                var notes = string.Join("\n", new[] { o["Notes"], o["LocalNotes"] }.OfType<JsonArray>().SelectMany(n => n).Select(x => "- " + x?.GetValue<string>()));
                 _privacy.Text = $"Claude Code usage metrics: {telemetry}; error reports: {errors}.\n{notes}";
                 return;
             }
