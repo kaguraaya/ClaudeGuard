@@ -95,11 +95,12 @@ public sealed record PathPolicy(PathRequirement Require, IReadOnlySet<string>? C
             notes.Add($"Network policy: {dropped} verified path(s) not approved ({Describe()}): no permit for them");
         }
 
+        IReadOnlyList<string> withheld = dropped > 0 || Require == PathRequirement.Invalid ? [.. evidence.Withheld, WithheldReason.Policy] : evidence.Withheld;
         if (kept.Count == 0)
         {
-            return new PathEvidence([], string.Empty, evidence.Source, notes) { ExpiresUtc = evidence.ExpiresUtc };
+            return new PathEvidence([], string.Empty, evidence.Source, notes) { ExpiresUtc = evidence.ExpiresUtc, Withheld = withheld };
         }
 
-        return evidence with { Paths = kept, Fingerprint = evidence.Fingerprint + $"|policy:{Require}", Notes = notes };
+        return evidence with { Paths = kept, Fingerprint = evidence.Fingerprint + $"|policy:{Require}", Notes = notes, Withheld = withheld };
     }
 }

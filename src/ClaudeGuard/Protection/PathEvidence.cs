@@ -17,6 +17,12 @@ public sealed record PathEvidence(IReadOnlyList<VerifiedPath> Paths, string Fing
     /// <summary>If set, the evidence may not justify a permit after this time; the service re-verifies then.</summary>
     public DateTime? ExpiresUtc { get; init; }
 
+    /// <summary>
+    /// Why verified or observed paths were not used (codes from <see cref="WithheldReason"/>):
+    /// the status uses it to tell "no path" apart from "a path exists but is not allowed".
+    /// </summary>
+    public IReadOnlyList<string> Withheld { get; init; } = [];
+
     public static PathEvidence None(string why) => new([], string.Empty, "none", [why]);
 
     public bool HasPath => Paths.Count > 0;
@@ -145,4 +151,45 @@ public sealed class ConfiguredPathVerifier : IPathVerifier
     }
 
     private static string Normalize(string path) => path.Replace('/', '\\').TrimEnd('\\');
+}
+
+/// <summary>Codes for <see cref="PathEvidence.Withheld"/>.</summary>
+public static class WithheldReason
+{
+    /// <summary>Protection:Path:Require did not approve the path type.</summary>
+    public const string Policy = "policy";
+
+    /// <summary>Protection:Path:Clients did not list the client.</summary>
+    public const string Client = "client";
+
+    /// <summary>The core routes DIRECT (mode direct or global DIRECT selection).</summary>
+    public const string Direct = "direct";
+
+    /// <summary>The optional rule check blocked the client.</summary>
+    public const string RuleCheck = "rule-check";
+}
+
+/// <summary>Why protected apps are blocked, for the status and the tray (one stable code).</summary>
+public static class BlockCause
+{
+    public const string None = "";
+    public const string Fault = "fault";
+    public const string Starting = "starting";
+    public const string Settling = "settling";
+    public const string RuleCheck = "rule-check";
+    public const string Direct = "direct-routing";
+    public const string NotApproved = "not-approved";
+    public const string NoVerifiedPath = "no-verified-path";
+
+    public static string Of(ProtectionStatus status) => status.State switch
+    {
+        ProtectionState.PathPermitted => None,
+        ProtectionState.Fault => Fault,
+        ProtectionState.Starting => Starting,
+        _ when status.Evidence.HasPath => Settling,
+        _ when status.Evidence.Withheld.Contains(WithheldReason.RuleCheck) => RuleCheck,
+        _ when status.Evidence.Withheld.Contains(WithheldReason.Direct) => Direct,
+        _ when status.Evidence.Withheld.Contains(WithheldReason.Policy) || status.Evidence.Withheld.Contains(WithheldReason.Client) => NotApproved,
+        _ => NoVerifiedPath,
+    };
 }

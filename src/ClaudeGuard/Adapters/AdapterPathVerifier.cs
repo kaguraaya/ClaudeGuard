@@ -212,6 +212,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
         var owners = new List<(int, DateTime?)>();
         var fingerprint = new List<string>();
         var notes = new List<string>();
+        var withheld = new HashSet<string>();
 
         foreach (var o in observations)
         {
@@ -225,18 +226,21 @@ public sealed class AdapterPathVerifier : IPathVerifier
             if (policy is not null && !policy.AllowsClient(o.Client.ToString()))
             {
                 notes.Add($"{name}: not an approved client (Protection:Path:Clients): its paths are not used");
+                withheld.Add(WithheldReason.Client);
                 continue;
             }
 
             if (o.Verdict == PathVerdict.CoreDirect)
             {
                 notes.Add($"{name}: the core routes DIRECT (mode {mode}): no permit");
+                withheld.Add(WithheldReason.Direct);
                 continue;
             }
 
             if (ruleBlocks is not null && ruleBlocks.TryGetValue(o.Client, out var ruleBlock))
             {
                 notes.Add(ruleBlock + " No permit.");
+                withheld.Add(WithheldReason.RuleCheck);
                 continue;
             }
 
@@ -257,6 +261,11 @@ public sealed class AdapterPathVerifier : IPathVerifier
                     notes.Add($"{name}: TUN '{tun.Alias}' is up but not permitted: "
                         + (c is null ? "the TUN core's controller did not answer" : !proxied ? $"the controller does not confirm proxy routing (mode {mode})" : "the controller does not report TUN on"));
                 }
+            }
+
+            if (c is { RoutesThroughProxy: false })
+            {
+                withheld.Add(WithheldReason.Direct);
             }
 
             // Local proxy ports.
@@ -317,8 +326,8 @@ public sealed class AdapterPathVerifier : IPathVerifier
         var controllerAnswered = observations.Any(o => o.Controller is not null);
         var expires = now + (paths.Count > 0 || controllerAnswered ? ttl : TimeSpan.FromTicks(Math.Min(ttl.Ticks * 3, TimeSpan.FromSeconds(30).Ticks)));
         return paths.Count == 0
-            ? new PathEvidence([], string.Empty, "adapters", notes) { ExpiresUtc = expires }
-            : new PathEvidence(paths, string.Join("|", fingerprint), "adapters (v0.2)", notes) { Owners = owners.Distinct().ToList(), ExpiresUtc = expires };
+            ? new PathEvidence([], string.Empty, "adapters", notes) { ExpiresUtc = expires, Withheld = [.. withheld.Order()] }
+            : new PathEvidence(paths, string.Join("|", fingerprint), "adapters (v0.2)", notes) { Owners = owners.Distinct().ToList(), ExpiresUtc = expires, Withheld = [.. withheld.Order()] };
     }
 }
 

@@ -160,6 +160,45 @@ public sealed class ProtectionWorker : BackgroundService
 
         using var nativeScope = native;
 
+        // Sleep / resume: on wake, re-verify at once (and rescan apps, check the lock) instead of
+        // waiting for the first network event or the evidence timer; both are logged, so the
+        // log tells a sleep from a stalled service.
+        using var resumed = new Debouncer(TimeSpan.Zero, async () =>
+        {
+            if (monitor is not null)
+            {
+                await monitor.ScanAsync("resume").ConfigureAwait(false);
+            }
+
+            await controller.RepairLockAsync("resume", stoppingToken).ConfigureAwait(false);
+            await controller.ReevaluateAsync("resumed from sleep", stoppingToken).ConfigureAwait(false);
+        });
+        PowerNotifications? power = null;
+        try
+        {
+            power = PowerNotifications.Start(change =>
+            {
+                if (change == PowerChange.Resumed)
+                {
+                    RunLog.CountResume();
+                    _logger.LogInformation("System resumed from sleep: re-verifying now");
+                    resumed.Signal();
+                }
+                else
+                {
+                    _logger.LogInformation("System suspending: blocks stay in force while asleep");
+                }
+            });
+            _logger.LogInformation("Sleep/resume notifications on");
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            notes.Add($"Sleep/resume notifications unavailable ({ex.Message}); after a wake the first network event or the evidence timer re-verifies.");
+            _logger.LogWarning(ex, "Sleep/resume notifications unavailable");
+        }
+
+        using var powerScope = power;
+
         // A proxy core (re)start: in system-proxy mode no network event follows, so re-verify
         // once the core has had time to bind its ports, and once more for a slow start.
         using var coreStartedSoon = new Debouncer(TimeSpan.FromSeconds(1), () => controller.ReevaluateAsync("proxy core started", stoppingToken));

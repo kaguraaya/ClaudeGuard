@@ -43,6 +43,7 @@ public static class ProtectionFiles
             state = status.State.ToString(),
             protectedNow = status.State is ProtectionState.Blocked or ProtectionState.PathPermitted,
             reason = status.Reason,
+            blockCause = BlockCause.Of(status),
             generation = status.Generation,
             evidence = new
             {

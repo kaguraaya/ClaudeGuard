@@ -220,8 +220,16 @@ changes, not repeats. Every 15 minutes it adds one heartbeat line with the servi
 CPU time, memory, handles, threads and GC figures. Files roll daily or at 2 MB, with at most
 31 kept, and the Windows Event Log gets warnings only. To check a long run for growth,
 `ClaudeGuard.exe --log-summary` prints, from the heartbeats, the CPU share,
-first/max/last/slope for memory, handles and threads, and any restarts or sleep gaps. It
-is read-only and needs no test tools.
+first/max/last/slope for memory, handles and threads, and any restarts or gaps. Wakes
+from sleep are counted, so a gap is reported as "system slept" or as "no sleep recorded:
+service stalled". It is read-only and needs no test tools.
+
+**Sleep and wake (v0.3).** Blocks stay in force while the machine sleeps. On wake the
+service re-checks at once, without waiting for a network event, and logs both events.
+
+**Why blocked (v0.3).** The status gives a reason code (`blockCause`), and the tray shows
+it in words. The codes are: no verified path, path not allowed by your network policy,
+proxy routes DIRECT, rule check, confirming a new path, or fault.
 
 **Control pipe (v0.3, `"ControlPipe": true`).** The tray and the command line talk to
 the running service over a local named pipe, `\\.\pipe\ClaudeGuard.Control.v1`. Any

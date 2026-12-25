@@ -12,6 +12,10 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Fixed (v0.3)
 
+- Tray: the "path lost" notice said all network traffic was blocked. Only protected apps
+  are. The status-file fallback showed an inherited "VPN / Claude: Not running" line with
+  no basis; it now shows the service's reason, marked as not live.
+
 - Rule check, Block mode: a controller that did not answer was read as a core restart and
   released the block, and a retry released it while the check was failing. The block is now
   released only on positive evidence (the latched core process is gone, or a check that ran
@@ -32,6 +36,13 @@ at 0.1.0; entries below this one are the upstream project's history.
     VPN/DNS/IPv6/IP fields; the status-file fallback reads the WFP status document.
 
 ### Added (v0.3)
+
+- Wake from sleep: the service re-checks at once instead of waiting for the first network
+  event or the evidence timer. Suspend and wake are logged, and wakes are counted in the
+  heartbeat, so `--log-summary` tells a sleep from a stalled service. The CI lifecycle test
+  checks that the registration works.
+- `blockCause` in the status (and the tray's wording): no verified path, path not allowed
+  by the network policy, DIRECT routing, rule check, settling, or fault.
 
 - Approved network form (`Protection:Path:Require` = Any | Tun | LocalProxy, and
   `Protection:Path:Clients`). It separates what the user approves from what was observed:

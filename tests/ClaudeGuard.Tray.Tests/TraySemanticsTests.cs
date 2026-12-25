@@ -81,4 +81,17 @@ public class StatusFileAndWindowTests
         Assert.Contains("not checked: upstream", text.Notes, StringComparison.Ordinal);
         Assert.Equal("Unknown", text.RuleCheck);
     }
+
+    [Theory]
+    [InlineData("not-approved", "network policy")]
+    [InlineData("direct-routing", "DIRECT")]
+    [InlineData("rule-check", "rule check")]
+    [InlineData("no-verified-path", "no verified path")]
+    [InlineData(null, "no verified path")]
+    public void Tooltip_SaysWhyItIsBlocked(string? cause, string expected)
+    {
+        var text = TrayIconFactory.Tooltip(TrayState.LockdownActive, null, cause);
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        Assert.True(text.Length <= 127);
+    }
 }

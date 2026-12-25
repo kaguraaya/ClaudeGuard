@@ -43,6 +43,7 @@ Starting --EnsureLocked ok--> Blocked --evidence stable for StabilityWindowMs an
 | Start of a proxy client or core process (`Win32_ProcessStartTrace`, filtered by WMI to the fixed names the adapters read; pid and name only) | re-verify after 1 s and after 4 s |
 | Adapter evidence expiry (`EvidenceTtlSeconds`): while a permit depends on it, and while a controller answers but refuses (mode direct, TUN off) | re-verify |
 | WFP filter added/deleted under our provider (`FwpmFilterSubscribeChanges0`, debounced 200 ms) | re-ensure lock, re-query |
+| Wake from sleep or hibernation (`PowerRegisterSuspendResumeNotification`, callback; one event per wake) | rescan apps, re-ensure lock, re-verify at once; suspend and wake are logged and counted (`resumes` in the heartbeat) |
 | Watchdog, `WatchdogSeconds` (default 60 s) | re-ensure lock, re-verify |
 | Loopback policy | see [loopback-policy.md](loopback-policy.md); default Strict with nothing allowed does no periodic work |
 
@@ -50,6 +51,25 @@ A restarted core is noticed by its process start (and, in TUN mode, by its adapt
 interface notification), not only by the watchdog. Switching a client back from mode
 direct is a controller change without a network event; it is noticed within one evidence
 TTL.
+
+### Why protected apps are blocked (`blockCause`)
+
+The status reports one stable code next to the state, so the tray can say what to fix
+instead of a generic "blocked". Verifiers record why they did not use a path
+(`PathEvidence.Withheld`); the code is derived from the state and that record:
+
+| Code | Meaning |
+|---|---|
+| `""` | a verified path is permitted |
+| `settling` | a path is verified; the permit waits for the stability window |
+| `rule-check` | the optional rule check blocked the client |
+| `direct-routing` | the core routes DIRECT (mode direct or a global DIRECT selection) |
+| `not-approved` | a path was verified, but `Protection:Path:Require` or `Clients` does not allow it |
+| `no-verified-path` | nothing could be verified (no client, controller silent, TUN down, port not owned by the core) |
+| `fault` / `starting` | the lock could not be verified / first check not done |
+
+The order matters when several apply: a rule-check block is reported before DIRECT
+routing, which is reported before a policy refusal.
 
 ## Files (`%ProgramData%\ClaudeGuard`)
 

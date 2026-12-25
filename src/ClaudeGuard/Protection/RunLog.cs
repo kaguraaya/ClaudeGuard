@@ -22,9 +22,13 @@ public static class RunLog
     private static long _checks;
     private static long _stateChanges;
     private static long _faults;
+    private static long _resumes;
 
     /// <summary>Every published status (one per verification or enforcement change).</summary>
     public static void CountCheck() => Interlocked.Increment(ref _checks);
+
+    /// <summary>A wake from sleep or hibernation (lets the summary tell sleep from a stalled service).</summary>
+    public static void CountResume() => Interlocked.Increment(ref _resumes);
 
     public static void CountStateChange(bool fault)
     {
@@ -64,6 +68,7 @@ public static class RunLog
         sb.Append(c, $" checks={Interlocked.Read(ref _checks)}");
         sb.Append(c, $" changes={Interlocked.Read(ref _stateChanges)}");
         sb.Append(c, $" faults={Interlocked.Read(ref _faults)}");
+        sb.Append(c, $" resumes={Interlocked.Read(ref _resumes)}");
         sb.Append(c, $" cpuMs={self.TotalProcessorTime.TotalMilliseconds:0}");
         sb.Append(c, $" privMB={self.PrivateMemorySize64 / 1048576.0:0.00}");
         sb.Append(c, $" wsMB={self.WorkingSet64 / 1048576.0:0.00}");
@@ -147,7 +152,10 @@ public static class RunLog
             var dt = b.At - a.At;
             if (dt > interval * 2)
             {
-                gaps.Add($"{a.At:MM-dd HH:mm} -> {b.At:MM-dd HH:mm}: no heartbeat for {dt.TotalMinutes:0} min (asleep or not scheduled)");
+                var why = !b.Fields.ContainsKey("resumes") ? "asleep or not scheduled"
+                    : Num(b, "resumes") > Num(a, "resumes") ? $"system slept ({Num(b, "resumes") - Num(a, "resumes"):0} wake(s) recorded)"
+                    : "no sleep recorded: service stalled, or the clock changed";
+                gaps.Add($"{a.At:MM-dd HH:mm} -> {b.At:MM-dd HH:mm}: no heartbeat for {dt.TotalMinutes:0} min ({why})");
             }
 
             hours += dt.TotalHours;

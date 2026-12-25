@@ -173,6 +173,9 @@ try {
     Check "control pipe: live status from the service (pipe server checked against the SCM's PID)" ($liveOk -and $liveState -eq "PathPermitted") $live
     & $Exe --control recheck | Out-Null
     Check "control pipe: early re-check accepted" ($LASTEXITCODE -eq 0) $LASTEXITCODE
+    Check "status: no block cause while permitted" ((Read-Status).blockCause -eq "") (Read-Status).blockCause
+    $serviceLog = (Get-ChildItem (Join-Path $env:ProgramData "ClaudeGuard\logs") -Filter "guardian-*.log" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue }) -join "`n"
+    Check "sleep/resume notifications registered (powrprof)" ($serviceLog -match "Sleep/resume notifications on")
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 
@@ -207,6 +210,7 @@ try {
     $results.coreExitToRevokedMs = if ($revoked -ge 0) { $revoked } else { $null }
     $results.statusAfterCoreExit = Read-Status
     Check "permit revoked when the proxy core exits" ($revoked -ge 0)
+    Check "status: block cause names the missing path" ($results.statusAfterCoreExit.blockCause -in @("no-verified-path", "settling")) $results.statusAfterCoreExit.blockCause
 
     $proxy = Start-Listener $Core $proxy.Port
     $regranted = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" } 30

@@ -405,6 +405,7 @@ public class AdapterPathVerifierTests
         var e = WithPolicy("Any", ["V2rayN"], [L(7897, 10)], Clash(Mihomo(ports: 7897)));
         Assert.False(e.HasPath);
         Assert.Contains(e.Notes, n => n.Contains("not an approved client", StringComparison.Ordinal));
+        Assert.Equal(["client"], e.Withheld);
         Assert.True(WithPolicy("Any", ["clashvergerev"], [L(7897, 10)], Clash(Mihomo(ports: 7897))).HasPath);
     }
 

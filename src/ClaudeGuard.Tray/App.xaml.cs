@@ -208,7 +208,7 @@ public partial class App : System.Windows.Application
         menu.Opening += (_, _) =>
         {
             var p = _lastPolled;
-            stateLine.Text = p is null ? "Status: unknown" : $"Status: {TrayIconFactory.Tooltip(p.State).Split('\n').Last().Replace("Status: ", "")}{(p.Live ? "" : " (not live)")}";
+            stateLine.Text = p is null ? "Status: unknown" : $"Status: {TrayIconFactory.Tooltip(p.State, null, p.Details?.BlockCause).Split('\n').Last().Replace("Status: ", "")}{(p.Live ? "" : " (not live)")}";
             foreach (var (mode, item) in ruleItems)
             {
                 item.Checked = string.Equals(p?.RuleCheck ?? "Off", mode, StringComparison.OrdinalIgnoreCase);
@@ -369,18 +369,15 @@ public partial class App : System.Windows.Application
             _lastState = polled.State;
         }
 
-        var extra = polled.Live
-            ? polled.Reason
-            : polled.Snapshot is not null
-                ? $"VPN: {(polled.Snapshot.VpnHealthy ? "Healthy" : "Unhealthy")} | Claude: {(polled.Snapshot.ClaudeRunning ? "Running" : "Not running")}"
-                : polled.Reason;
+        // Only what the service reported; the status file fallback is marked as not live.
+        var extra = polled.Live || polled.Reason is null ? polled.Reason : $"(not live) {polled.Reason}";
 
         if (_notifyIcon is not null)
         {
             var oldIcon = _notifyIcon.Icon;
             _notifyIcon.Icon = TrayIconFactory.CreateStatusIcon(polled.State);
             oldIcon?.Dispose();
-            _notifyIcon.Text = TrayIconFactory.Tooltip(polled.State, extra);
+            _notifyIcon.Text = TrayIconFactory.Tooltip(polled.State, extra, polled.Details?.BlockCause);
         }
 
         _statusWindow?.UpdateFromPoll(polled);
@@ -400,7 +397,7 @@ public partial class App : System.Windows.Application
         _notifyIcon?.ShowBalloonTip(
             10000,
             "ClaudeGuard",
-            "VPN disconnected - all network traffic is blocked until the VPN reconnects.",
+            "Claude lost its verified proxy path and is blocked until a path is verified again. Other apps are not affected.",
             ToolTipIcon.Warning);
     }
 

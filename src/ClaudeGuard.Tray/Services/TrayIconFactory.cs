@@ -60,13 +60,23 @@ public static class TrayIconFactory
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
 
-    public static string Tooltip(TrayState state, string? extraLine = null)
+    /// <summary>The short "Blocked: ..." text for the service's block cause (status field blockCause).</summary>
+    public static string BlockedText(string? cause) => cause switch
+    {
+        "not-approved" => "Blocked: path not allowed by your network policy",
+        "direct-routing" => "Blocked: the proxy routes DIRECT",
+        "rule-check" => "Blocked: rule check found DIRECT rules",
+        "settling" => "Blocked: path found, confirming it is stable",
+        _ => "Blocked: no verified path",
+    };
+
+    public static string Tooltip(TrayState state, string? extraLine = null, string? blockCause = null)
     {
         var statusText = state switch
         {
             TrayState.Protected => "Verified path, protected",
             TrayState.Connecting => "Checking",
-            TrayState.LockdownActive => "Blocked: no verified path",
+            TrayState.LockdownActive => BlockedText(blockCause),
             TrayState.Fault => "Fault: protection not verified",
             TrayState.ServiceUnavailable => "Service not running",
             _ => "Unknown"

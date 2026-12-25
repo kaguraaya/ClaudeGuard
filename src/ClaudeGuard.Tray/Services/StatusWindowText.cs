@@ -24,7 +24,7 @@ public sealed record StatusWindowText(string Service, string State, string Sourc
         var notes = d is null ? "-" : string.Join(Environment.NewLine, [.. d.Problems.Select(p => "Problem: " + p), .. d.Notes]);
         return new StatusWindowText(
             polled.ServiceStatus?.ToString() ?? "Not installed / not accessible",
-            StateText(polled.State) + (d?.Generation is { } g ? $" (generation {g})" : ""),
+            (polled.State == TrayState.LockdownActive && d?.BlockCause is { Length: > 0 } cause ? TrayIconFactory.BlockedText(cause) + ", protected apps cannot connect" : StateText(polled.State)) + (d?.Generation is { } g ? $" (generation {g})" : ""),
             polled.Live ? "Live, from the service (control pipe)" : polled.ServiceStatus is null ? "-" : "Status file (not live; control pipe not answering)",
             d is null ? "Unknown" : d.Paths.Count == 0 ? "None" : string.Join(Environment.NewLine, d.Paths),
             apps,
