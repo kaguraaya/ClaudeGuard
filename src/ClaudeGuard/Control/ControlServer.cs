@@ -1,4 +1,5 @@
 using System.Buffers;
+using Microsoft.Win32.SafeHandles;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -192,30 +193,101 @@ public sealed class ControlServer : IDisposable
         return -1;
     }
 
-    /// <summary>The caller as Windows sees it: its process and whether its token is an elevated administrator.</summary>
+    /// <summary>
+    /// The caller as Windows sees it: its process, and whether its token is an elevated
+    /// administrator's. Only the caller's token is opened while impersonating (identification
+    /// level): every native call is bound before, and the token is examined after reverting,
+    /// because nothing else may load or open files in that window. Under the service the
+    /// first use of WindowsIdentity inside RunAsClient failed with FileNotFoundException.
+    /// </summary>
     private static ControlCaller Caller(NamedPipeServerStream pipe)
     {
         var pid = GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var p) ? (int)p : 0;
-        var admin = false;
-        string? user = null;
-        string? problem = null;
-        try
+        var (token, problem) = OpenCallerToken(pipe.SafePipeHandle);
+        if (token is null)
         {
-            pipe.RunAsClient(() =>
-            {
-                using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-                admin = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-                user = identity.Name;
-            });
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
-        {
-            // Cannot identify the caller (anonymous level): treated as not an administrator.
-            problem = $"{ex.GetType().Name}: {ex.Message}";
+            return new ControlCaller(false, null, pid) { Problem = problem }; // not identified: not an administrator
         }
 
-        return new ControlCaller(admin, user, pid) { Problem = problem };
+        using (token)
+        {
+            try
+            {
+                using var identity = new WindowsIdentity(token.DangerousGetHandle());
+                return new ControlCaller(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), identity.Name, pid);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                return new ControlCaller(false, null, pid) { Problem = $"{ex.GetType().Name}: {ex.Message}" };
+            }
+        }
     }
+
+    private const uint TokenQuery = 0x0008;
+    private const int ErrorNoToken = 1008;
+
+    private static (SafeAccessTokenHandle? Token, string? Problem) OpenCallerToken(SafePipeHandle pipe)
+    {
+        // Bind the native calls before impersonating (no library load or stub binding inside).
+        _ = RevertToSelf();
+        var thread = GetCurrentThread();
+        if (OpenThreadToken(thread, TokenQuery, true, out var none))
+        {
+            none.Dispose(); // this thread was impersonating already: refuse rather than guess
+            return (null, "the server thread already had a token");
+        }
+
+        none.Dispose();
+        if (Marshal.GetLastPInvokeError() != ErrorNoToken)
+        {
+            return (null, $"token check failed before impersonating (Win32 {Marshal.GetLastPInvokeError()})");
+        }
+
+        if (!ImpersonateNamedPipeClient(pipe))
+        {
+            return (null, $"ImpersonateNamedPipeClient failed (Win32 {Marshal.GetLastPInvokeError()})");
+        }
+
+        SafeAccessTokenHandle? token = null;
+        var openError = 0;
+        try
+        {
+            if (!OpenThreadToken(thread, TokenQuery, true, out var opened))
+            {
+                openError = Marshal.GetLastPInvokeError();
+                opened.Dispose();
+            }
+            else
+            {
+                token = opened;
+            }
+        }
+        finally
+        {
+            if (!RevertToSelf())
+            {
+                // Never continue on a thread that still runs as the caller.
+                Environment.FailFast("ClaudeGuard control pipe: RevertToSelf failed");
+            }
+        }
+
+        return token is null ? (null, $"OpenThreadToken failed while impersonating (Win32 {openError})") : (token, null);
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImpersonateNamedPipeClient(SafePipeHandle namedPipe);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RevertToSelf();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenThreadToken(IntPtr thread, uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool openAsSelf, out SafeAccessTokenHandle token);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
