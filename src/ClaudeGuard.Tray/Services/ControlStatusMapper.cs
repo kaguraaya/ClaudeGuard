@@ -84,7 +84,7 @@ public static class ControlStatusMapper
             apps is null ? [] : apps.Select(a => Text(a?["path"])).OfType<string>().ToList(),
             Text(status["blockCause"]),
             status["hold"] is JsonObject,
-            status["observe"]?["untilUtc"] is JsonValue ou && ou.TryGetValue<DateTime>(out var until) ? until.ToUniversalTime() : null,
+            DateTime.TryParse(Text(status["observe"]?["untilUtc"]), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var until) ? until.ToUniversalTime() : null,
             ObserveSummary(status["observe"] as JsonObject));
         return new ControlView(trayState, snapshot, ruleCheck, reason, details, ClaudeGuard.Protection.SettingsDraft.FromStatus(status["settings"]));
     }
