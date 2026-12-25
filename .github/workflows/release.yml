@@ -7,9 +7,15 @@ name: Release
 # By hand (workflow_dispatch) it only builds and keeps the files as a workflow artifact:
 # nothing is published, so the packaging can be checked before a tag is pushed.
 # Write access is limited to the publish job, which runs no repository code.
+# A push to a feature branch that changes the packaging also runs the build (never publishes).
 on:
   push:
     tags: ["v*"]
+    branches: ["feature/**"]
+    paths:
+      - ".github/workflows/release.yml"
+      - "installer/**"
+      - "Directory.Build.props"
   workflow_dispatch:
 
 permissions:
