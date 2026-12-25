@@ -24,5 +24,11 @@ public enum TrayState
     /// answer could not be understood, or the control pipe is not served by the service.
     /// Never shown as protected.
     /// </summary>
-    Fault
+    Fault,
+
+    /// <summary>
+    /// Observe mode (first-use check, chosen by an administrator for 1-24 h): the protected
+    /// apps are NOT blocked; the service only reports what it would have done. Not protected.
+    /// </summary>
+    Observing
 }

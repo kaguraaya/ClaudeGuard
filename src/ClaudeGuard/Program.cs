@@ -140,6 +140,19 @@ if (args.Contains("--rule-check", StringComparer.OrdinalIgnoreCase))
     return ruleCheckExit;
 }
 
+if (args.Contains("--observe", StringComparer.OrdinalIgnoreCase))
+{
+    // First real use: protection off for 1-24 h while status shows what would be permitted or
+    // blocked. Starting needs an elevated administrator and an explicit "yes"; stop restores it.
+    return await ClaudeGuard.Control.ObserveCli.RunAsync(args, Console.In, Console.Out);
+}
+
+if (args.Contains("--diagnose", StringComparer.OrdinalIgnoreCase))
+{
+    // Privacy-safe report for feedback: whitelisted fields only, no addresses or full paths.
+    return await ClaudeGuard.Diagnostics.DiagnosticReport.RunAsync(args, Console.Out);
+}
+
 if (args.Contains("--control", StringComparer.OrdinalIgnoreCase))
 {
     // Live status / early re-check through the service's control pipe (no change to protection).

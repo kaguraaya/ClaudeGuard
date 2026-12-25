@@ -236,6 +236,39 @@ try {
     Check "release: permitted again on the verified path" ($released -ge 0 -and (Probe "127.0.0.1" $proxy.Port).ok) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
     Check "release: hold file removed" (-not (Test-Path (Join-Path $env:ProgramData "ClaudeGuard\hold.json")))
 
+    # --- Observe mode (first real use): protection off for a chosen time, truthfully reported ---
+    $observeFile = Join-Path $env:ProgramData "ClaudeGuard\observe.json"
+    $out = ("no" | & $Exe --observe start 1) -join "`n"
+    Check "observe: not started without an explicit yes (exit 1)" ($LASTEXITCODE -eq 1 -and -not (Test-Path $observeFile) -and (Read-Status).state -eq "PathPermitted") $out
+    $out = (& $Exe --observe start 1 --yes) -join "`n"
+    Check "observe: started by an elevated administrator (exit 0)" ($LASTEXITCODE -eq 0) $out
+    $observing = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Observing" -and $s.observe -and $s.protectedNow -eq $false } 15
+    $results.observeStartMs = if ($observing -ge 0) { $observing } else { $null }
+    $s = Read-Status
+    Check "observe: reported as Observing, not protected, with what would happen (would permit the proxy port)" ($observing -ge 0 -and $s.observe.wouldPermit -eq $true -and (@($s.observe.wouldUse) -match "$($proxy.Port)").Count -gt 0) ($s | ConvertTo-Json -Depth 6 -Compress)
+    Check "observe: the persistent blocks stay installed" ($s.enforcement.allAppsBlocked -eq $true) ($s.enforcement | ConvertTo-Json -Depth 4 -Compress)
+    $o = Probe "127.0.0.1" $other.Port 1500
+    Check "observe: protected app reaches a port Strict would block" $o.ok $o
+    $acl = Get-Acl $observeFile
+    Check "observe: observe.json is owned by Administrators/SYSTEM" ($acl.Owner -match "Administrators|SYSTEM") $acl.Owner
+    & $Exe --control hold | Out-Null
+    $heldObs = Wait-Until { $s = Read-Status; $s -and $s.blockCause -eq "held" -and $s.enforcement.permits -eq 0 } 10
+    $o = Probe "127.0.0.1" $other.Port 1000
+    Check "observe: the emergency block wins (no permit while held)" ($heldObs -ge 0 -and -not $o.ok) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+    & $Exe --control release | Out-Null
+    $again = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Observing" } 15
+    Check "observe: resumes after the release while its time is not up" ($again -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+    $diag = (& $Exe --diagnose) -join "`n"
+    $diagOk = $LASTEXITCODE -eq 0
+    $diagJson = try { $diag | ConvertFrom-Json } catch { $null }
+    Check "diagnose: whitelisted report, no full path or address (exit 0)" ($diagOk -and $diagJson -and $diagJson.status.state -eq "Observing" -and $diag -notmatch '[A-Za-z]:\\\\' -and $diag -notmatch '127\.0\.0\.1') $diag
+    $results.diagnoseReport = $diagJson
+    $out = (& $Exe --observe stop) -join "`n"
+    $stopped = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and -not $s.observe } 20
+    $o = Probe "127.0.0.1" $other.Port 1000
+    Check "observe: stop restores protection (Strict blocks the other port again)" ($stopped -ge 0 -and -not $o.ok -and (Probe "127.0.0.1" $proxy.Port).ok) "$out | $(Read-Status | ConvertTo-Json -Depth 6 -Compress)"
+    Check "observe: file removed" (-not (Test-Path $observeFile))
+
     # --- Approved networks, step 1 (WP-F): local addresses only, no external request ---
     # The runner's own subnet: the interface of the lowest-metric IPv4 default route. (Not
     # Get-NetIPConfiguration: it throws on some runners when an interface maps to several adapters.)

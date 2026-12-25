@@ -226,6 +226,11 @@ public static class AppEgressPolicy
                     label = $"via interface {iface.Luid:X} ({LayerLabel(layer)})";
                     break;
 
+                case VerifiedPath.Unrestricted:
+                    conditions = [WfpCondition.AppId(appId)];
+                    label = $"any destination (observe mode, {LayerLabel(layer)})";
+                    break;
+
                 default:
                     throw new NotSupportedException(path.GetType().Name);
             }

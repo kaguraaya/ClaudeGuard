@@ -383,8 +383,10 @@ public sealed class SelectingPathVerifier(Func<PathVerificationOptions> options,
         var evidence = await (o.UsesAdapters ? adapters.VerifyAsync(cancellationToken) : configured.VerifyAsync(cancellationToken)).ConfigureAwait(false);
         var policy = PathPolicy.From(o);
         // Each step only removes paths: network form / clients, approved networks, then the user's emergency block.
+        // Last, observe mode (an administrator's time-boxed choice, off unless started) replaces
+        // the decision with a permit for any destination and records what it would have been.
         var scoped = NetworkScope.From(o).Apply(policy.Apply(evidence), adapterFacts ?? ClaudeGuard.Wfp.Loopback.SystemTables.ReadAdapterFacts);
-        var result = UserHold.Apply(scoped);
+        var result = ObserveMode.Apply(UserHold.Apply(scoped), DateTime.UtcNow);
         return !o.UsesAdapters && policy.Clients is not null
             ? result with { Notes = [.. result.Notes, "Protection:Path:Clients applies to the Adapters source only"] }
             : result;

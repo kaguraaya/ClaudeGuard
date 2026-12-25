@@ -76,6 +76,23 @@ public class ProtectionControllerTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task APermitForAnyDestination_IsPublishedAsObserving_NeverAsPathPermitted()
+    {
+        var (c, e, v) = Create();
+        v.Next = new PathEvidence([new VerifiedPath.Unrestricted()], "observe:x", "test", []);
+        await c.StartAsync(Ct);
+        Assert.Equal(ProtectionState.Observing, c.Status.State);
+        Assert.Contains(e.Calls, x => x.StartsWith("grant:", StringComparison.Ordinal));
+
+        await c.ReevaluateAsync("unchanged", Ct); // same fingerprint: stays observing, no new grant
+        Assert.Equal(ProtectionState.Observing, c.Status.State);
+
+        v.Next = Port7890; // observe mode over: back to the normal verified permit
+        await c.ReevaluateAsync("observe over", Ct);
+        Assert.Equal(ProtectionState.PathPermitted, c.Status.State);
+    }
+
+    [Fact]
     public async Task Start_LocksBeforeVerifying()
     {
         var (c, e, v) = Create();

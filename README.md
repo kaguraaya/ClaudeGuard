@@ -11,12 +11,13 @@ It is a fork of [ClaudeVpnGuardian](https://github.com/adibtavakolizade71/Claude
 are kept.
 
 > [!WARNING]
-> **Status: v0.3.0-beta (development), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
+> **Status: v0.3.1-beta (development), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
 > - If an adapter cannot read your proxy client, Claude stays blocked and `--status` says why. You can fall back to `"Source": "Configured"` with your TUN alias or proxy port.
-> - See [What is verified and what is not](#what-is-verified-and-what-is-not-v030-beta) before relying on it.
+> - See [What is verified and what is not](#what-is-verified-and-what-is-not) before relying on it.
+> - **First use:** follow [docs/first-use.md](docs/first-use.md) ([中文](docs/first-use.zh-CN.md)). Start in observe mode (protection off for a chosen time; the tray shows what ClaudeGuard would do), then turn protection on and check it.
 > - The inherited upstream kill switch (it rewrites DNS, disables IPv6, flips firewall defaults and kills Claude) runs only if you set `Protection:Backend` to `Legacy`. It will be removed.
 
-## What is verified and what is not (v0.3.0-beta)
+## What is verified and what is not
 
 **Verified in CI, on every push.** This uses Windows Server 2025 runners with the real service, real WFP and stand-in Claude programs:
 - Lock first and fail closed. Blocks persist across a stop, a crash or a reboot of the service.
@@ -357,6 +358,7 @@ Not covered yet: the real client GUIs, Xray TUN, IPv6, sleep and network changes
 |---|---|
 | v0.1.0-dev | .NET 10, rename, CI; Windows Filtering Platform (WFP) enforcement that stays in force while healthy and fails closed; real (queried, not assumed) protection state; crash-safe journal; test probe and Windows integration tests |
 | v0.2.0-dev | Clash Verge Rev / Mihomo and v2rayN adapters (sing-box TUN, Xray + sing-box TUN, Xray TUN, plain proxy); native network events; Claude Desktop / CLI identity (discovery, pre-registration, update without gaps, process-start fallback) |
+| v0.3.1-beta | First real use: observe mode (time-boxed, truthfully reported), privacy-safe diagnostics report, first-use guide. CI-verified; real-desktop trial pending |
 | v0.3.0-beta | Network policy and failure handling (network form, clients, sleep/resume, block causes); emergency block and exit; settings window; custom core; DNS exposure check; approved networks (local); privacy check; long-run log. Done, CI-verified (see above) |
 | v0.4.0-rc | Feature freeze. Windows 11 VM: real Claude installs and proxy GUIs, D-025/D-026, install/upgrade/uninstall without residue, 24 h / 72 h runs, installer signing and integrity, final security review |
 | v1.0.0 | Stable release with a verified compatibility matrix |
@@ -554,20 +556,44 @@ app alongside the service and registers it to start at logon via a Startup-folde
 shortcut (not a registry Run key, so a user can remove it themselves by deleting the
 shortcut).
 
+## First use: observe mode and diagnostics (v0.3.1)
+
+The first run on a real desktop is the step CI cannot cover. Follow
+[docs/first-use.md](docs/first-use.md) ([中文](docs/first-use.zh-CN.md)) for a checklist.
+
+- **Observe mode** (`--observe start [1-24 hours, default 2]` | `stop` | `status`, or the tray
+  menu). For the time you choose, the protected apps are **not** blocked. The service keeps
+  verifying and reports what it would have done: *would permit: TUN ...* or *would block: no
+  verified path*. The state is `Observing`, `protectedNow` is `false`, and the tray icon is orange.
+  - **Who can change it.** Only an elevated administrator can start it, after the risk notice
+    and an explicit "yes". Anyone can end it early.
+  - **How it ends.** It ends by itself when the time is up, at most 24 hours.
+  - **How it is enforced.** It is a dynamic WFP permit for the app on top of the persistent
+    blocks, so a stopped service means blocked, not open.
+  - **Emergency block.** An emergency block always wins.
+  - **The file.** The period is kept in `observe.json`, which only Administrators and SYSTEM may
+    write. A file that is missing, unreadable, too long or writable by others means protected.
+- **Diagnostics report** (`--diagnose [--out FILE]`, or the tray menu) for feedback.
+  - **What it contains.** Whitelisted fields: state, reasons, protected apps by file name, proxy
+    client, core names and versions, TUN and mode facts, and settings, with networks reduced to
+    counts.
+  - **What it removes.** Full paths, IP addresses, user names, controller endpoints and node names.
+  - **Read it first.** Read it before you share it.
+
 ## Download (GitHub Releases)
 
 Each version is published on the [Releases page](https://github.com/kaguraaya/ClaudeGuard/releases) as `ClaudeGuardSetup-<version>.exe` with `SHA256SUMS.txt`. Versions with a suffix (`-beta`, `-rc`) are pre-releases. The installer is not code-signed yet (planned for v0.4), so check the hash before running it:
 
 ```powershell
-(Get-FileHash .\ClaudeGuardSetup-0.3.0-beta.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS.txt
+(Get-FileHash .\ClaudeGuardSetup-0.3.1-beta.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS.txt
 ```
 
-Requirements: Windows 10/11 x64 and the .NET 10 Desktop Runtime. Read [What is verified and what is not](#what-is-verified-and-what-is-not-v030-beta) first: no build has been tried in real use yet.
+Requirements: Windows 10/11 x64 and the .NET 10 Desktop Runtime. Read [What is verified and what is not](#what-is-verified-and-what-is-not) first: no build has been tried in real use yet.
 
 **Making a release** (maintainers):
 1. Set `VersionPrefix` / `VersionSuffix` in `Directory.Build.props` and update `CHANGELOG.md`.
 2. Merge into `main`.
-3. Push the tag: `git tag v0.3.0-beta && git push origin v0.3.0-beta`.
+3. Push the tag: `git tag v0.3.1-beta && git push origin v0.3.1-beta`.
 
 The Release workflow then publishes, but only when all of its checks pass:
 - the tag equals the version in `Directory.Build.props`;
@@ -766,7 +792,7 @@ sc.exe qfailure ClaudeGuard
 
 ## A note on how this was tested
 
-All testing so far is automated, on GitHub Actions Windows runners. Unit tests run on Linux. Integration tests cover the real service, real WFP filters, stand-in Claude programs and the official proxy cores. Nothing has been tried on a real desktop with real Claude installs or proxy GUIs yet: see [What is verified and what is not](#what-is-verified-and-what-is-not-v030-beta).
+All testing so far is automated, on GitHub Actions Windows runners. Unit tests run on Linux. Integration tests cover the real service, real WFP filters, stand-in Claude programs and the official proxy cores. Nothing has been tried on a real desktop with real Claude installs or proxy GUIs yet: see [What is verified and what is not](#what-is-verified-and-what-is-not).
 
 The inherited upstream backend (`Protection:Backend = Legacy`) is different. It kills same-user Claude processes without elevation, so running a Legacy build directly would close a running Claude Desktop. The default WFP backend never ends a process; only the user-confirmed emergency exit can, and it runs as you.
 

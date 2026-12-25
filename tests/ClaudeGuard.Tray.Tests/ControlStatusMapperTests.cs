@@ -39,6 +39,26 @@ public class ControlStatusMapperTests
         Assert.Equal("Off", view.RuleCheck);
     }
 
+    [InlineData("Observing")]
+    [Theory]
+    public void ObserveMode_IsShownAsNotProtected_WithWhatWouldHappen(string state)
+    {
+        var response = Response(state);
+        // Without the observe details the state cannot be shown truthfully: a fault.
+        Assert.Equal(TrayState.Fault, ControlStatusMapper.Map(response).State);
+
+        response["status"]!["observe"] = new JsonObject
+        {
+            ["untilUtc"] = "2026-12-24T20:00:00Z", ["wouldPermit"] = false, ["wouldUse"] = new JsonArray(), ["wouldBlockCause"] = "direct-routing",
+        };
+        var view = ControlStatusMapper.Map(response);
+        Assert.Equal(TrayState.Observing, view.State);
+        Assert.False(view.Snapshot!.VpnHealthy);
+        Assert.Equal(new DateTime(2026, 12, 24, 20, 0, 0, DateTimeKind.Utc), view.Details!.ObserveUntilUtc);
+        Assert.Equal("Would block: the proxy routes DIRECT", view.Details.ObserveSummary);
+        Assert.Contains("NOT protected", TrayIconFactory.Tooltip(TrayState.Observing), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void NoStatusYet_IsConnecting()
     {

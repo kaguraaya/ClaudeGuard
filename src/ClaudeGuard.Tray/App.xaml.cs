@@ -228,6 +228,20 @@ public partial class App : System.Windows.Application
         var release = new ToolStripMenuItem("Release the emergency block", null, async (_, _) => await SafeInvokeAsync("Release emergency block", DoReleaseHoldAsync));
         menu.Items.Add(release);
         menu.Opening += (_, _) => release.Visible = _lastPolled?.Details?.Held == true;
+        // First real use: observe mode (protection off for a chosen time, status shows what
+        // would happen) and a privacy-safe diagnostics report to read and share.
+        var observe = new ToolStripMenuItem("First-use check: observe mode (protection off)...", null, async (_, _) => await SafeInvokeAsync("Observe mode", DoStartObserveAsync));
+        var endObserve = new ToolStripMenuItem("End observe mode now (protect Claude again)", null, async (_, _) => await SafeInvokeAsync("End observe mode", DoEndObserveAsync));
+        menu.Items.Add(observe);
+        menu.Items.Add(endObserve);
+        menu.Opening += (_, _) =>
+        {
+            var observing = _lastPolled?.Details?.ObserveUntilUtc is not null;
+            endObserve.Visible = observing;
+            observe.Visible = !observing;
+            observe.Enabled = _lastPolled?.Live == true;
+        };
+        menu.Items.Add("Create a diagnostics report (to read, then share)", null, async (_, _) => await SafeInvokeAsync("Diagnostics report", DoDiagnosticsAsync));
         menu.Items.Add("Restart Service", null, async (_, _) => await SafeInvokeAsync("Restart Service", DoRestartServiceAsync));
         menu.Items.Add("Reapply Protection", null, async (_, _) => await SafeInvokeAsync("Reapply Protection", DoReapplyProtectionAsync));
         menu.Items.Add(new ToolStripSeparator());
@@ -370,11 +384,22 @@ public partial class App : System.Windows.Application
                 NotifyVpnDisconnected();
             }
 
+            if (polled.State == TrayState.Observing || _lastState == TrayState.Observing)
+            {
+                ShowBalloon("ClaudeGuard", polled.State == TrayState.Observing
+                    ? "Observe mode: Claude is NOT protected. " + polled.Details?.ObserveSummary
+                    : "Observe mode is over: protection applies again.", ToolTipIcon.Warning);
+            }
+
             _lastState = polled.State;
         }
 
         // Only what the service reported; the status file fallback is marked as not live.
         var extra = polled.Live || polled.Reason is null ? polled.Reason : $"(not live) {polled.Reason}";
+        if (polled.State == TrayState.Observing && polled.Details?.ObserveUntilUtc is { } until)
+        {
+            extra = $"Until {until.ToLocalTime():HH:mm}. {polled.Details.ObserveSummary}";
+        }
 
         if (_notifyIcon is not null)
         {
@@ -578,6 +603,71 @@ public partial class App : System.Windows.Application
             $"{result.Closed.Count} closed, {forced} ended, {result.Remaining.Count} still running (blocked). Release the block in the tray menu when ready.",
             result.Remaining.Count + result.Failures.Count == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
         RefreshStatus();
+    }
+
+    /// <summary>
+    /// Observe mode: after the risk notice, asks for administrator approval and starts it for
+    /// the chosen time (2 or 8 hours). The service refuses anyone else; ending it is open to all.
+    /// </summary>
+    private async Task DoStartObserveAsync()
+    {
+        var answer = System.Windows.MessageBox.Show(
+            "首次使用检查：观察模式会在你选择的时间内关闭保护（最长 24 小时）。\n" +
+            "期间 Claude 可以直接联网，即使代理或 TUN 未运行或被绕过，你的真实地址可能暴露；ClaudeGuard 只报告它本来会放行还是阻断。\n" +
+            "建议只在第一次使用时运行一次，确认 ClaudeGuard 能识别你的 Claude 和代理客户端，然后结束它。到时间、在托盘中结束或启用紧急阻断时，保护会自动恢复。\n\n" +
+            ClaudeGuard.Control.ControlProtocol.ObserveRisk + "\n\n" +
+            "是 / Yes: 2 hours    否 / No: 8 hours    取消 / Cancel: do not start",
+            "ClaudeGuard - Observe mode (protection OFF)", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+        if (answer is not (MessageBoxResult.Yes or MessageBoxResult.No))
+        {
+            Log.Information("Observe mode: the user declined after reading the risk notice");
+            return;
+        }
+
+        var hours = answer == MessageBoxResult.Yes ? 2 : 8;
+        var result = await GuardianCliInvoker.RunElevatedAsync($"--observe start {hours} --yes", TimeSpan.FromSeconds(60));
+        if (!result.Launched)
+        {
+            ShowBalloon("Observe mode", "Not started (administrator approval was not given). Protection unchanged.", ToolTipIcon.Info);
+            return;
+        }
+
+        Log.Warning("Observe mode start requested for {Hours} h: exit code {Exit}", hours, result.ExitCode);
+        ShowBalloon("Observe mode", result.ExitCode == 0
+            ? $"Protection is OFF for {hours} h. The tray shows what ClaudeGuard would do. End it early from the tray menu."
+            : $"Not started (exit code {result.ExitCode}). Protection unchanged.", result.ExitCode == 0 ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        await Task.Delay(1500);
+        RefreshStatus();
+    }
+
+    private async Task DoEndObserveAsync()
+    {
+        try
+        {
+            var response = await ClaudeGuard.Control.ControlClient.SendAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = ClaudeGuard.Control.ControlProtocol.Observe, ["mode"] = "stop" });
+            var ok = response["ok"]?.GetValue<bool>() == true;
+            ShowBalloon("ClaudeGuard", ok
+                ? "Observe mode ended: Claude is blocked again unless a verified, approved path is confirmed."
+                : "The service did not end observe mode.", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch (ClaudeGuard.Control.ControlException ex)
+        {
+            ShowBalloon("ClaudeGuard", $"The service is not reachable: {ex.Message}", ToolTipIcon.Warning);
+        }
+
+        RefreshStatus();
+    }
+
+    /// <summary>Writes the whitelisted diagnostics report to a file and opens it, so the user reads it before sharing.</summary>
+    private static async Task DoDiagnosticsAsync()
+    {
+        var text = await ClaudeGuard.Diagnostics.DiagnosticReport.CollectAsync();
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeGuard");
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, $"diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+        await File.WriteAllTextAsync(file, text);
+        Log.Information("Diagnostics report written: {File}", file);
+        Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
     }
 
     private async Task DoReleaseHoldAsync()

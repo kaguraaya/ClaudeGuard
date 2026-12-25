@@ -25,6 +25,12 @@ public enum ProtectionState
 
     /// <summary>The lock itself could not be established or verified. Never reported as protected.</summary>
     Fault,
+
+    /// <summary>
+    /// Observe mode (an administrator's time-boxed choice): blocks are in place but a dynamic
+    /// permit for any destination overrides them. NOT protected; never reported as protected.
+    /// </summary>
+    Observing,
 }
 
 /// <summary>Everything the status file shows; WFP facts are queried, never remembered.</summary>
@@ -124,7 +130,7 @@ public sealed class ProtectionController
                 return; // superseded
             }
 
-            if (first.HasPath && first.Fingerprint == _grantedFingerprint && Status.State == ProtectionState.PathPermitted)
+            if (first.HasPath && first.Fingerprint == _grantedFingerprint && Status.State is ProtectionState.PathPermitted or ProtectionState.Observing)
             {
                 Publish(ProtectionState.PathPermitted, $"path unchanged ({reason})", first, Query());
                 return;
@@ -300,6 +306,10 @@ public sealed class ProtectionController
         if (enforcement is null || !enforcement.AllAppsBlocked)
         {
             state = ProtectionState.Fault;
+        }
+        else if (state == ProtectionState.PathPermitted && evidence.Paths.Any(p => p is VerifiedPath.Unrestricted))
+        {
+            state = ProtectionState.Observing; // truthful: a permit for any destination is not protection
         }
 
         Status = new ProtectionStatus(DateTime.UtcNow, state, reason, Interlocked.Read(ref _generation), evidence, enforcement, problems);

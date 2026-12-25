@@ -24,7 +24,9 @@ public sealed record ProtectionDetails(
     IReadOnlyList<string> Notes,
     IReadOnlyList<string> AppPaths,
     string? BlockCause = null,
-    bool Held = false);
+    bool Held = false,
+    DateTime? ObserveUntilUtc = null,
+    string? ObserveSummary = null);
 
 /// <summary>
 /// Maps the control pipe's <c>status</c> response to the tray's states. A state the
@@ -53,6 +55,7 @@ public static class ControlStatusMapper
             "PathPermitted" => TrayState.Protected,
             "Blocked" => TrayState.LockdownActive,
             "Starting" => TrayState.Connecting,
+            "Observing" when status["observe"] is JsonObject => TrayState.Observing,
             _ => TrayState.Fault,
         };
 
@@ -80,8 +83,24 @@ public static class ControlStatusMapper
             [.. (status["evidence"]?["notes"] is JsonArray n ? n.Select(Text).OfType<string>() : []), .. (status["notes"] is JsonArray m ? m.Select(Text).OfType<string>() : [])],
             apps is null ? [] : apps.Select(a => Text(a?["path"])).OfType<string>().ToList(),
             Text(status["blockCause"]),
-            status["hold"] is JsonObject);
+            status["hold"] is JsonObject,
+            status["observe"]?["untilUtc"] is JsonValue ou && ou.TryGetValue<DateTime>(out var until) ? until.ToUniversalTime() : null,
+            ObserveSummary(status["observe"] as JsonObject));
         return new ControlView(trayState, snapshot, ruleCheck, reason, details, ClaudeGuard.Protection.SettingsDraft.FromStatus(status["settings"]));
+    }
+
+    /// <summary>"Would permit: ..." or "Would block: ..." for observe mode; null when it is off.</summary>
+    public static string? ObserveSummary(JsonObject? observe)
+    {
+        if (observe is null)
+        {
+            return null;
+        }
+
+        var wouldUse = observe["wouldUse"] is JsonArray w ? w.Select(Text).OfType<string>().ToList() : [];
+        return Flag(observe["wouldPermit"])
+            ? $"Would permit: {string.Join(", ", wouldUse)}"
+            : $"Would block: {TrayIconFactory.BlockedText(Text(observe["wouldBlockCause"]))["Blocked: ".Length..]}";
     }
 
     /// <summary>The service republishes its status file at least every minute; older than this is not current.</summary>

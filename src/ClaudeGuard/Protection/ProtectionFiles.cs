@@ -45,6 +45,7 @@ public static class ProtectionFiles
             reason = status.Reason,
             blockCause = BlockCause.Of(status),
             hold = UserHold.SinceUtc is { } held ? new { sinceUtc = held } : null, // the user's emergency block
+            observe = status.Evidence.Observed is { } o ? new { untilUtc = o.UntilUtc, wouldPermit = o.WouldPermit, wouldUse = o.WouldUse, wouldBlockCause = o.BlockCause, withheld = o.Withheld } : null, // observe mode: not protected
             generation = status.Generation,
             evidence = new
             {
@@ -115,6 +116,7 @@ public static class ProtectionFiles
         VerifiedPath.LoopbackProxy p => $"loopback proxy port {p.Port}",
         VerifiedPath.LoopbackService s => $"local service port {s.Port}",
         VerifiedPath.Interface i => $"interface LUID {i.Luid:X}",
+        VerifiedPath.Unrestricted => "any destination (observe mode: not protected)",
         _ => path.ToString(),
     };
 

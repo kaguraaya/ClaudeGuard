@@ -24,6 +24,15 @@ public static class ControlProtocol
     public const string RuleCheckRetry = "rule-check-retry";
     public const string Hold = "hold";
     public const string Release = "release";
+    public const string Observe = "observe";
+
+    /// <summary>The risk notice shown before observe mode starts (CLI and tray show the same words).</summary>
+    public const string ObserveRisk =
+        "Observe mode turns protection OFF for the time you choose (1 to 24 hours).\n"
+        + "While it runs, Claude can reach the network directly, even if your proxy or TUN is down or bypassed,\n"
+        + "and your real address may be exposed. ClaudeGuard only reports what it would have permitted or blocked.\n"
+        + "Use it once, to check that ClaudeGuard recognises your Claude apps and your proxy client, before you rely on it.\n"
+        + "It ends by itself when the time is up, when you end it (tray, or ClaudeGuard.exe --observe stop), or when an emergency block is engaged.";
 }
 
 /// <summary>Who sent a request, as the pipe server determined it (not as the client claims).</summary>
@@ -39,7 +48,8 @@ public sealed class ControlHandler(
     Action<string> audit,
     Func<RuleCheckMode>? ruleCheckMode = null,
     Action? onRequest = null,
-    Action<bool>? setHold = null)
+    Action<bool>? setHold = null,
+    Func<int?, DateTime?>? setObserve = null)
 {
     /// <summary>An early re-check is honoured at most this often (a local user cannot keep the service busy).</summary>
     public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
@@ -167,8 +177,54 @@ public sealed class ControlHandler(
                 return Ok(new JsonObject { ["held"] = hold });
             }
 
+            case ControlProtocol.Observe:
+            {
+                if (setObserve is null)
+                {
+                    return Error("unknown-op", "this service has no observe mode");
+                }
+
+                int? hours = null;
+                if (mode?.ToLowerInvariant() != "stop")
+                {
+                    // Starting lowers protection: elevated administrators only, after the risk notice.
+                    if (!caller.IsAdministrator)
+                    {
+                        return Error("denied", "starting observe mode needs an elevated administrator");
+                    }
+
+                    if (!ClaudeGuard.Protection.ObserveMode.TryParseHours(mode, out var h))
+                    {
+                        return Error("bad-request", "mode must be stop, or the number of hours from 1 to 24");
+                    }
+
+                    if (!riskAccepted)
+                    {
+                        return Error("risk-not-accepted", "show the observe-mode risk notice and send riskAccepted: true");
+                    }
+
+                    hours = h;
+                }
+
+                DateTime? until;
+                try
+                {
+                    until = setObserve(hours); // ending it only restores protection: any local user (audited)
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Error("failed", $"could not store observe mode ({ex.GetType().Name}); protection unchanged");
+                }
+
+                audit(hours is { } started
+                    ? $"OBSERVE MODE STARTED for {started} h (protection off until {until:u}) by {caller.User ?? "?"} (pid {caller.ProcessId})"
+                    : $"observe mode ended by {caller.User ?? "?"} (pid {caller.ProcessId})");
+                TryRecheck(force: true);
+                return Ok(new JsonObject { ["observing"] = until is not null, ["untilUtc"] = until?.ToString("o") });
+            }
+
             default:
-                return Error("unknown-op", "op must be status, recheck, rule-check, rule-check-retry, hold or release");
+                return Error("unknown-op", "op must be status, recheck, rule-check, rule-check-retry, hold, release or observe");
         }
     }
 

@@ -11,6 +11,9 @@ namespace ClaudeGuard.Protection;
 /// </summary>
 public sealed record PathEvidence(IReadOnlyList<VerifiedPath> Paths, string Fingerprint, string Source, IReadOnlyList<string> Notes)
 {
+    /// <summary>Observe mode: what would have been decided without it (null otherwise).</summary>
+    public ObservedDecision? Observed { get; init; }
+
     /// <summary>Processes the evidence depends on (pid, start time); their exit triggers re-verification.</summary>
     public IReadOnlyList<(int Pid, DateTime? StartUtc)> Owners { get; init; } = [];
 
@@ -190,7 +193,7 @@ public static class BlockCause
 
     public static string Of(ProtectionStatus status) => status.State switch
     {
-        ProtectionState.PathPermitted => None,
+        ProtectionState.PathPermitted or ProtectionState.Observing => None,
         ProtectionState.Fault => Fault,
         ProtectionState.Starting => Starting,
         _ when status.Evidence.Withheld.Contains(WithheldReason.Hold) => Held,
@@ -201,3 +204,6 @@ public static class BlockCause
         _ => NoVerifiedPath,
     };
 }
+
+/// <summary>What ClaudeGuard would decide if observe mode were off (paths described, never addresses).</summary>
+public sealed record ObservedDecision(DateTime UntilUtc, bool WouldPermit, IReadOnlyList<string> WouldUse, IReadOnlyList<string> Withheld, string BlockCause);

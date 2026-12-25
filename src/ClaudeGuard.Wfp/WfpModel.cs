@@ -151,4 +151,11 @@ public abstract record VerifiedPath
 
     /// <summary>Traffic leaving through one interface, e.g. the proxy client's TUN adapter.</summary>
     public sealed record Interface(ulong Luid) : VerifiedPath;
+
+    /// <summary>
+    /// Observe mode only (time-boxed, chosen by an administrator): any destination. A dynamic
+    /// permit like the others, so it vanishes with the service process and the persistent
+    /// blocks apply again.
+    /// </summary>
+    public sealed record Unrestricted : VerifiedPath;
 }

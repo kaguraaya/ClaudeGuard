@@ -21,6 +21,7 @@ public static class TrayIconFactory
             TrayState.Connecting => Color.FromArgb(255, 227, 179, 27),      // yellow
             TrayState.LockdownActive => Color.FromArgb(255, 218, 54, 51),   // red
             TrayState.Fault => Color.FromArgb(255, 163, 21, 139),           // magenta: not verified
+            TrayState.Observing => Color.FromArgb(255, 240, 120, 0),        // orange: not protected (observe mode)
             TrayState.ServiceUnavailable => Color.FromArgb(255, 110, 118, 129), // gray
             _ => Color.Gray
         };
@@ -79,6 +80,7 @@ public static class TrayIconFactory
             TrayState.Connecting => "Checking",
             TrayState.LockdownActive => BlockedText(blockCause),
             TrayState.Fault => "Fault: protection not verified",
+            TrayState.Observing => "NOT protected: observe mode",
             TrayState.ServiceUnavailable => "Service not running",
             _ => "Unknown"
         };

@@ -104,6 +104,7 @@ public sealed class ProtectionWorker : BackgroundService
         using var ownerExit = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("path owner exited", stoppingToken));
         using var owners = new OwnerWatch(ownerExit.Signal);
         using var expiry = new ExpiryTimer(() => controller.ReevaluateAsync("evidence expired", stoppingToken));
+        var wasObserving = false;
         controllerRef = controller;
         controller.Changed += s =>
         {
@@ -112,6 +113,23 @@ public sealed class ProtectionWorker : BackgroundService
             Publish(s, published);
             owners.Watch(s.Evidence.Owners);
             expiry.Schedule(s.Evidence.ExpiresUtc);
+            var observing = s.Evidence.Observed is not null;
+            if (observing != wasObserving)
+            {
+                wasObserving = observing;
+                if (observing)
+                {
+                    _logger.LogWarning("Observe mode: protected apps are NOT blocked until {Until:u}", s.Evidence.Observed!.UntilUtc);
+                }
+                else
+                {
+                    _logger.LogWarning("Observe mode over or paused: protection applies again ({State})", s.State);
+                    if (ObserveMode.Current(DateTime.UtcNow) is null)
+                    {
+                        ObserveMode.Stop(); // the period ran out: remove its file
+                    }
+                }
+            }
         };
 
         await controller.StartAsync(stoppingToken).ConfigureAwait(false);
@@ -367,6 +385,16 @@ public sealed class ProtectionWorker : BackgroundService
             {
                 if (hold) UserHold.Engage(DateTime.UtcNow);
                 else UserHold.Release();
+            },
+            setObserve: hours =>
+            {
+                if (hours is { } h)
+                {
+                    return ObserveMode.Start(DateTime.UtcNow, TimeSpan.FromHours(h)).UntilUtc;
+                }
+
+                ObserveMode.Stop();
+                return null;
             });
         var server = ClaudeGuard.Control.ControlServer.TryStart(handler, m => _logger.LogWarning("{Message}", m), out var problem);
         if (server is null)

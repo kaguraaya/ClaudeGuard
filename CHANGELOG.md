@@ -5,7 +5,39 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - ClaudeGuard 0.3.0-beta (development)
+## [Unreleased] - ClaudeGuard 0.3.1-beta (development)
+
+### Added (v0.3.1: first real use)
+
+- Observe mode: `ClaudeGuard.exe --observe start [hours] | stop | status`, and the tray menu.
+  - **What it does.** For 1 to 24 hours (default 2) the protected apps are not blocked.
+  - **What it reports.** The service reports what it would have permitted or blocked. The new
+    state `Observing` is never reported as protected, and the tray icon is orange.
+  - **Who can start or end it.** Only an elevated administrator can start it, after a risk notice
+    and an explicit "yes", and the start is audited. Anyone can end it.
+  - **How it stops.** It ends by itself, an emergency block wins over it, and a stopped service
+    removes its dynamic permit.
+  - **The file.** The state file is admin-only, and an untrusted file means protected.
+- Diagnostics report: `ClaudeGuard.exe --diagnose [--out FILE]`, and the tray menu. Fields are
+  whitelisted. Full paths, IP addresses, user names, controller endpoints and network values are
+  removed. The tray writes it to a file and opens it, so it can be read before sharing.
+- First-use guide: `docs/first-use.md` and `docs/first-use.zh-CN.md`. It covers observing,
+  then protecting, then reporting, with expected results for each step.
+- Lifecycle CI: observe mode on the real service.
+  - It needs an explicit yes.
+  - The state is `Observing` with a "would permit" decision.
+  - The blocks stay installed, and a port that Strict would block is reachable.
+  - The file is owned by Administrators.
+  - The emergency block wins, and observing resumes after the release.
+  - The diagnostics report is redacted.
+  - Stop restores protection.
+
+### Fixed (v0.3.1)
+
+- Lifecycle CI found the runner's subnet with `Get-NetIPConfiguration`, which threw on one
+  runner. It now uses the default route.
+
+## [0.3.0-beta] - 2026-12-25
 
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
