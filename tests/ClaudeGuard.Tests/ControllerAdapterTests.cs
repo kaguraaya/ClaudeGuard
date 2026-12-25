@@ -339,6 +339,7 @@ public class ControllerClassificationTests
     }
 }
 
+[Collection("UserSettingsFile")] // reads the global user settings and the user hold
 public class AdapterPathVerifierTests
 {
     private static readonly DateTime T = new(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);

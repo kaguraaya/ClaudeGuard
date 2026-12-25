@@ -30,6 +30,8 @@ public sealed class SettingsWindow : Window
     private readonly RadioButton _ruleWarn = new() { Content = "Warn: report Claude connections the proxy sends DIRECT", GroupName = "rule" };
     private readonly RadioButton _ruleBlock = new() { Content = "Block: no permit while Claude goes DIRECT", GroupName = "rule" };
     private readonly CheckBox _inbound = new() { Content = "Block inbound connections from other hosts (loopback stays allowed; optional, D-026)" };
+    private readonly TextBox _localNetworks = new() { ToolTip = "e.g. 192.168.1.0/24 (your home or office network); empty = not checked" };
+    private readonly TextBox _tunNetworks = new() { ToolTip = "e.g. 198.18.0.0/15 (your own TUN's address range); empty = not checked" };
     private readonly TextBox _coreName = new();
     private readonly TextBox _coreExe = new();
     private readonly TextBox _coreController = new() { ToolTip = "pipe:NAME or 127.0.0.1:PORT (no LAN address, no secret)" };
@@ -68,6 +70,8 @@ public sealed class SettingsWindow : Window
         panel.Children.Add(Section("Approved proxy clients (none ticked is not allowed; all ticked = any client)", _clash, _v2rayN, _custom));
         panel.Children.Add(Section("Rule check (optional; reads the core's connection list, see the notice)", _ruleOff, _ruleWarn, _ruleBlock));
         panel.Children.Add(Section("Inbound connections", _inbound));
+        panel.Children.Add(Section("Approved networks (optional; addresses on this computer only, cannot prove the public exit)",
+            Field("Local networks", _localNetworks), Field("TUN networks", _tunNetworks)));
 
         var browse = new Button { Content = "Browse...", Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(6, 0, 0, 0) };
         browse.Click += (_, _) =>
@@ -167,6 +171,8 @@ public sealed class SettingsWindow : Window
         _ruleWarn.IsChecked = s.RuleCheck.Equals("Warn", StringComparison.OrdinalIgnoreCase);
         _ruleBlock.IsChecked = s.RuleCheck.Equals("Block", StringComparison.OrdinalIgnoreCase);
         _inbound.IsChecked = s.BlockInbound;
+        _localNetworks.Text = s.LocalNetworks;
+        _tunNetworks.Text = s.TunNetworks;
         _coreName.Text = s.CoreName;
         _coreExe.Text = s.CoreExecutable;
         _coreController.Text = s.CoreController;
@@ -202,6 +208,8 @@ public sealed class SettingsWindow : Window
             Clients = clients,
             RuleCheck = _ruleBlock.IsChecked == true ? "Block" : _ruleWarn.IsChecked == true ? "Warn" : "Off",
             BlockInbound = _inbound.IsChecked == true,
+            LocalNetworks = _localNetworks.Text,
+            TunNetworks = _tunNetworks.Text,
             CoreName = _coreName.Text,
             CoreExecutable = _coreExe.Text,
             CoreController = _coreController.Text,

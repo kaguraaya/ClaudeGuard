@@ -45,6 +45,11 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Approved networks, local step (WP-F): `local-networks` and `tun-networks` (CIDR), in the settings window and in `--settings`.
+  - They only remove permits.
+  - Addresses are compared on this computer, never logged, with no external request.
+  - They cannot prove the public exit.
+
 - Emergency block and exit (tray, `--control hold|release`, `--emergency-exit [--force]`).
   - Block first: nothing is closed before the service confirms the hold with no permit.
   - Only the protected Claude executables are closed, by full path, with a graceful close first.

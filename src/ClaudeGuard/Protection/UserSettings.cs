@@ -22,13 +22,21 @@ public sealed record UserSettingsSnapshot(
 {
     public static readonly UserSettingsSnapshot Empty = new(null, null, null, null, null, null);
 
+    /// <summary>Approved local networks (CIDR); null = appsettings.json applies.</summary>
+    public IReadOnlyList<string>? LocalNetworks { get; init; }
+
+    /// <summary>Approved TUN networks (CIDR); null = appsettings.json applies.</summary>
+    public IReadOnlyList<string>? TunNetworks { get; init; }
+
     /// <summary>The keys the user has chosen (the rest come from appsettings.json).</summary>
     public IReadOnlyList<string> Chosen => [
         .. RuleCheck is null ? Array.Empty<string>() : [UserSettings.RuleCheckKey],
         .. Require is null ? Array.Empty<string>() : [UserSettings.RequireKey],
         .. Clients is null ? Array.Empty<string>() : [UserSettings.ClientsKey],
         .. BlockInbound is null ? Array.Empty<string>() : [UserSettings.BlockInboundKey],
-        .. CustomCore is null ? Array.Empty<string>() : [UserSettings.CustomCoreKey]];
+        .. CustomCore is null ? Array.Empty<string>() : [UserSettings.CustomCoreKey],
+        .. LocalNetworks is null ? Array.Empty<string>() : [UserSettings.LocalNetworksKey],
+        .. TunNetworks is null ? Array.Empty<string>() : [UserSettings.TunNetworksKey]];
 }
 
 public static class UserSettings
@@ -38,6 +46,8 @@ public static class UserSettings
     public const string ClientsKey = "clients";
     public const string BlockInboundKey = "blockInbound";
     public const string CustomCoreKey = "customCore";
+    public const string LocalNetworksKey = "localNetworks";
+    public const string TunNetworksKey = "tunNetworks";
 
     /// <summary>Raised (at most once per file change) when <see cref="CheckForChange"/> sees a new file stamp.</summary>
     public static event Action? Changed;
@@ -141,20 +151,27 @@ public static class UserSettings
             return null;
         }
 
-        List<string>? clients = null;
-        if (root[ClientsKey] is JsonArray array)
+        List<string>? Strings(string key)
         {
-            clients = [];
-            foreach (var item in array)
+            if (root[key] is JsonArray array)
             {
-                if (item is JsonValue v && v.TryGetValue<string>(out var s)) clients.Add(s);
-                else { bad.Add(ClientsKey); clients = null; break; }
+                var list = new List<string>();
+                foreach (var item in array)
+                {
+                    if (item is JsonValue v && v.TryGetValue<string>(out var s)) list.Add(s);
+                    else { bad.Add(key); return null; }
+                }
+
+                return list;
             }
+
+            if (root[key] is not null) bad.Add(key);
+            return null;
         }
-        else if (root[ClientsKey] is not null)
-        {
-            bad.Add(ClientsKey);
-        }
+
+        var clients = Strings(ClientsKey);
+        var localNetworks = Strings(LocalNetworksKey);
+        var tunNetworks = Strings(TunNetworksKey);
 
         bool? inbound = null;
         if (root[BlockInboundKey] is JsonValue b && b.TryGetValue<bool>(out var flag)) inbound = flag;
@@ -178,7 +195,11 @@ public static class UserSettings
         }
 
         return new UserSettingsSnapshot(Text(RuleCheckKey), Text(RequireKey), clients, inbound, core,
-            bad.Count == 0 ? null : $"user-settings.json: ignored {string.Join(", ", bad.Distinct())} (wrong type)");
+            bad.Count == 0 ? null : $"user-settings.json: ignored {string.Join(", ", bad.Distinct())} (wrong type)")
+        {
+            LocalNetworks = localNetworks,
+            TunNetworks = tunNetworks,
+        };
     }
 
     /// <summary>Writes one key (merged into the existing file) and makes the file admin-only.</summary>

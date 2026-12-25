@@ -54,6 +54,15 @@ public static class SettingsCli
         subscriptions, nodes or secrets; a controller that needs a secret is not supported.
         """;
 
+    public const string NetworksNotice = """
+        批准网络（本机判断） / Approved networks (checked on this computer):
+        只有本机网卡地址（或 TUN 的地址/网关）在你列出的网段内时才放行 Claude；离开这些网络时 Claude 断网。
+        这只检查本机地址，无法证明公网出口；ClaudeGuard 不会为此发出任何外部请求，地址也不会写入日志。
+        Claude is permitted only while this computer's adapter address (or the TUN's address or gateway) is in a
+        network you listed; elsewhere Claude is cut off. It checks local addresses only and cannot prove the
+        public exit; no external request is made for it and addresses are not logged.
+        """;
+
     public static async Task<int> RunAsync(string[] args, TextReader input, TextWriter output, Func<ProtectionOptions> effective, Func<DateTime> now)
     {
         var i = Array.FindIndex(args, a => string.Equals(a, "--settings", StringComparison.OrdinalIgnoreCase));
@@ -139,6 +148,8 @@ public static class SettingsCli
           custom-core=off|default
           custom-core.name=TEXT  custom-core.executable=C:\path\core.exe
           custom-core.controller=pipe:NAME|127.0.0.1:PORT  custom-core.tun=ALIAS|  custom-core.ports=7890,7891|
+          local-networks=192.168.1.0/24,fd00::/8|none|default
+          tun-networks=198.18.0.0/16|none|default
         "default" removes your choice (appsettings.json applies again).
         """;
 
@@ -261,6 +272,31 @@ public static class SettingsCli
                             break;
                     }
 
+                    break;
+
+                case "local-networks":
+                case "tun-networks":
+                    var settingKey = key == "local-networks" ? UserSettings.LocalNetworksKey : UserSettings.TunNetworksKey;
+                    if (lower == "default")
+                    {
+                        changes[settingKey] = new(settingKey, null, null);
+                        break;
+                    }
+
+                    var networks = new JsonArray();
+                    if (lower is not ("none" or ""))
+                    {
+                        var problems = new List<string>();
+                        foreach (var n in NetworkScope.Parse(value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), settingKey, problems))
+                        {
+                            if (!networks.Any(x => x!.GetValue<string>() == n.ToString())) networks.Add(n.ToString());
+                        }
+
+                        if (problems.Count > 0) return ([], problems[0]);
+                        if (networks.Count > 32) return ([], $"{key}: at most 32 networks");
+                    }
+
+                    changes[settingKey] = new(settingKey, networks, networks.Count > 0 ? NetworksNotice : null);
                     break;
 
                 default:

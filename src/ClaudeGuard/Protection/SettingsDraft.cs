@@ -22,6 +22,12 @@ public sealed record SettingsDraft(
     IReadOnlyList<string> Chosen,
     string? Problem)
 {
+    /// <summary>Approved local networks, comma separated (empty = not checked).</summary>
+    public string LocalNetworks { get; init; } = "";
+
+    /// <summary>Approved TUN networks, comma separated (empty = not checked).</summary>
+    public string TunNetworks { get; init; } = "";
+
     /// <summary>True when the user has not chosen the network form yet (the tray then offers the choice once).</summary>
     public bool NetworkFormUnchosen => !Chosen.Contains(UserSettings.RequireKey);
 
@@ -52,7 +58,11 @@ public sealed record SettingsDraft(
             ports,
             s["heartbeatMinutes"] is JsonValue h && h.TryGetValue<int>(out var hb) ? hb : 0,
             List(s["chosen"]),
-            s["problem"] is JsonValue pr && pr.TryGetValue<string>(out var problem) ? problem : null);
+            s["problem"] is JsonValue pr && pr.TryGetValue<string>(out var problem) ? problem : null)
+        {
+            LocalNetworks = string.Join(",", List(s["localNetworks"])),
+            TunNetworks = string.Join(",", List(s["tunNetworks"])),
+        };
     }
 
     /// <summary>
@@ -81,6 +91,16 @@ public sealed record SettingsDraft(
         if (current.BlockInbound != desired.BlockInbound)
         {
             list.Add($"block-inbound={(desired.BlockInbound ? "on" : "off")}");
+        }
+
+        if (Normalize(current.LocalNetworks) != Normalize(desired.LocalNetworks))
+        {
+            list.Add($"local-networks={(Normalize(desired.LocalNetworks) is { Length: > 0 } local ? local : "none")}");
+        }
+
+        if (Normalize(current.TunNetworks) != Normalize(desired.TunNetworks))
+        {
+            list.Add($"tun-networks={(Normalize(desired.TunNetworks) is { Length: > 0 } tun ? tun : "none")}");
         }
 
         var coreChanged = current.CoreName != desired.CoreName || current.CoreExecutable != desired.CoreExecutable

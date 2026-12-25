@@ -106,6 +106,19 @@ public sealed class PathVerificationOptions
     public List<string> Clients { get; set; } = [];
 
     /// <summary>
+    /// Optional approved local networks (CIDR, IPv4/IPv6): when set, Claude is permitted only
+    /// while an active non-tunnel adapter with a gateway has an address in one of them (home /
+    /// office). A local fact: it cannot prove the public exit. Empty = not checked.
+    /// </summary>
+    public List<string> LocalNetworks { get; set; } = [];
+
+    /// <summary>
+    /// Optional approved TUN networks (CIDR): when set, a TUN path counts only if that adapter's
+    /// address or gateway is in one of them (your own tunnel). Local proxy ports are not affected.
+    /// </summary>
+    public List<string> TunNetworks { get; set; } = [];
+
+    /// <summary>
     /// Optional: one proxy core the built-in adapters do not know (another Mihomo GUI, an older
     /// FlClash, a core started by hand). Off while <see cref="CustomCoreOptions.Executable"/> is
     /// empty. Its paths get the same checks as the built-in clients (Adapters source only).

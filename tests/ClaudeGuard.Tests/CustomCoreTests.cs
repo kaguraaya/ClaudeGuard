@@ -7,6 +7,7 @@ using Xunit;
 
 namespace ClaudeGuard.Tests;
 
+[Collection("UserSettingsFile")] // reads the global user settings and the user hold
 public class CustomCoreTests
 {
     private static readonly DateTime T = new(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc);

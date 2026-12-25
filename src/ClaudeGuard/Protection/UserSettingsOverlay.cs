@@ -25,6 +25,8 @@ public sealed class UserSettingsOverlay(Func<UserSettingsSnapshot> snapshot) : I
         if (user.Clients is { } clients) options.Path.Clients = [.. clients];
         if (user.BlockInbound is { } inbound) options.BlockInbound = inbound;
         if (user.CustomCore is { } core) options.Path.CustomCore = core;
+        if (user.LocalNetworks is { } local) options.Path.LocalNetworks = [.. local];
+        if (user.TunNetworks is { } tun) options.Path.TunNetworks = [.. tun];
     }
 }
 

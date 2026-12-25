@@ -19,6 +19,14 @@ public sealed record SettingsReport(
     [property: JsonPropertyName("chosen")] IReadOnlyList<string> Chosen,
     [property: JsonPropertyName("problem")] string? Problem)
 {
+    /// <summary>Approved local networks (CIDR, as configured: the user's own entries, no adapter address).</summary>
+    [JsonPropertyName("localNetworks")]
+    public IReadOnlyList<string> LocalNetworks { get; init; } = [];
+
+    /// <summary>Approved TUN networks (CIDR, as configured).</summary>
+    [JsonPropertyName("tunNetworks")]
+    public IReadOnlyList<string> TunNetworks { get; init; } = [];
+
     public static SettingsReport From(ProtectionOptions effective, UserSettingsSnapshot user) => new(
         effective.Path.Require,
         [.. effective.Path.Clients],
@@ -33,7 +41,11 @@ public sealed record SettingsReport(
         effective.HeartbeatMinutes,
         effective.Path.EvidenceTtlSeconds,
         user.Chosen,
-        user.Problem);
+        user.Problem)
+    {
+        LocalNetworks = [.. effective.Path.LocalNetworks],
+        TunNetworks = [.. effective.Path.TunNetworks],
+    };
 }
 
 public sealed record CustomCoreReport(

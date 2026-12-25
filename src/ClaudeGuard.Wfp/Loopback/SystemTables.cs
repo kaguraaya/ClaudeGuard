@@ -189,6 +189,91 @@ public static unsafe partial class SystemTables
         return null;
     }
 
+    /// <summary>
+    /// Per interface: LUID, up, interface type, unicast addresses and gateways (one
+    /// <c>GetAdaptersAddresses</c> call). For the approved-network check only: the addresses
+    /// are compared in memory and never logged. Null if the call failed or not on Windows.
+    /// </summary>
+    public static List<AdapterFacts>? ReadAdapterFacts()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        // Skip anycast, multicast and DNS servers; include gateways and hidden interfaces.
+        const uint flags = 0x2 | 0x4 | 0x8 | 0x80 | 0x100;
+        var size = 16u * 1024;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var buffer = NativeMemory.Alloc(size);
+            try
+            {
+                var rc = GetAdaptersAddresses(0, flags, 0, buffer, ref size);
+                if (rc == ErrorBufferOverflow)
+                {
+                    continue;
+                }
+
+                if (rc == ErrorNoData)
+                {
+                    return [];
+                }
+
+                if (rc != 0)
+                {
+                    return null;
+                }
+
+                var result = new List<AdapterFacts>();
+                for (var a = (AdapterAddresses*)buffer; a != null; a = a->Next)
+                {
+                    if (a->Length < (uint)sizeof(AdapterAddresses))
+                    {
+                        return null; // a layout without the LUID: do not guess
+                    }
+
+                    // IP_ADAPTER_UNICAST_ADDRESS / IP_ADAPTER_GATEWAY_ADDRESS: Next @8, SOCKET_ADDRESS { sockaddr* @16 }.
+                    result.Add(new AdapterFacts(a->Luid, a->OperStatus == IfOperStatusUp, a->IfType,
+                        Addresses((byte*)a->FirstUnicastAddress), Addresses((byte*)a->FirstGatewayAddress)));
+                }
+
+                return result;
+            }
+            finally
+            {
+                NativeMemory.Free(buffer);
+            }
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<System.Net.IPAddress> Addresses(byte* first)
+    {
+        var list = new List<System.Net.IPAddress>();
+        for (var e = first; e != null && list.Count < 64; e = *(byte**)(e + 8))
+        {
+            var sa = *(byte**)(e + 16);
+            if (sa == null)
+            {
+                continue;
+            }
+
+            switch (*(ushort*)sa)
+            {
+                case 2: // AF_INET: sin_addr @4
+                    list.Add(new System.Net.IPAddress(new ReadOnlySpan<byte>(sa + 4, 4)));
+                    break;
+                case 23: // AF_INET6: sin6_addr @8
+                    list.Add(new System.Net.IPAddress(new ReadOnlySpan<byte>(sa + 8, 16)));
+                    break;
+            }
+        }
+
+        return list;
+    }
+
     /// <summary>fec0:0:0:ffff::1, ::2, ::3: Windows' default IPv6 DNS servers when none is configured.</summary>
     private static bool IsPlaceholderV6(byte* sockaddr)
     {
@@ -225,7 +310,7 @@ public static unsafe partial class SystemTables
         public fixed char ExeFile[260];
     }
 
-    /// <summary>The leading fields of IP_ADAPTER_ADDRESSES_LH (stable since Windows XP SP1 / Vista).</summary>
+    /// <summary>The leading fields of IP_ADAPTER_ADDRESSES_LH, up to Luid (stable since Windows Vista).</summary>
     [StructLayout(LayoutKind.Sequential)]
     private struct AdapterAddresses
     {
@@ -247,6 +332,15 @@ public static unsafe partial class SystemTables
         public uint IfType;
         public int OperStatus;
         public uint Ipv6IfIndex;
+        public fixed uint ZoneIndices[16];
+        public void* FirstPrefix;
+        public ulong TransmitLinkSpeed;
+        public ulong ReceiveLinkSpeed;
+        public void* FirstWinsServerAddress;
+        public void* FirstGatewayAddress;
+        public uint Ipv4Metric;
+        public uint Ipv6Metric;
+        public ulong Luid;
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
@@ -262,4 +356,12 @@ public static unsafe partial class SystemTables
 
     [LibraryImport("iphlpapi.dll")]
     private static partial uint GetAdaptersAddresses(uint family, uint flags, nint reserved, void* addresses, ref uint size);
+}
+
+/// <summary>One interface's local facts for the approved-network check (never logged).</summary>
+public sealed record AdapterFacts(ulong Luid, bool Up, uint IfType, IReadOnlyList<System.Net.IPAddress> Unicast, IReadOnlyList<System.Net.IPAddress> Gateways)
+{
+    public const uint SoftwareLoopback = 24;
+    public const uint PropVirtual = 53;
+    public const uint Tunnel = 131;
 }

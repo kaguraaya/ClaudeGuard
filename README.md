@@ -492,6 +492,13 @@ ClaudeGuard.exe --settings set require=default  # back to appsettings.json
 One bad value changes nothing. Changing settings needs an elevated prompt. The status
 (`--control status`, status file) reports the settings in force under `settings`.
 
+**Approved networks (optional, v0.3, local step).** In Settings, or with `--settings set local-networks=192.168.1.0/24` / `tun-networks=198.18.0.0/15`:
+
+- **Local networks.** Claude is permitted only while an active, non-tunnel adapter that has a gateway holds an address in one of the listed networks: home or office only.
+- **TUN networks.** A TUN path counts only if that adapter's address or gateway is in a listed network; local proxy ports are not affected.
+
+This compares addresses on this computer only, so it **cannot prove the public exit**. No external request is made for it, and addresses are never logged or written to the status; only your configured networks and the verdict are. An invalid entry, or adapters that cannot be read, permit nothing.
+
 **Emergency block and exit from the command line (v0.3):**
 
 ```

@@ -374,7 +374,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
 }
 
 /// <summary>Chooses the verifier per call from Protection:Path:Source, so a configuration change applies without a restart.</summary>
-public sealed class SelectingPathVerifier(Func<PathVerificationOptions> options, IPathVerifier configured, IPathVerifier adapters) : IPathVerifier
+public sealed class SelectingPathVerifier(Func<PathVerificationOptions> options, IPathVerifier configured, IPathVerifier adapters, Func<IReadOnlyList<ClaudeGuard.Wfp.Loopback.AdapterFacts>?>? adapterFacts = null) : IPathVerifier
 {
     /// <summary>The user's approved network form (Protection:Path:Require) applies to both sources; it only removes paths.</summary>
     public async Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken)
@@ -382,7 +382,9 @@ public sealed class SelectingPathVerifier(Func<PathVerificationOptions> options,
         var o = options();
         var evidence = await (o.UsesAdapters ? adapters.VerifyAsync(cancellationToken) : configured.VerifyAsync(cancellationToken)).ConfigureAwait(false);
         var policy = PathPolicy.From(o);
-        var result = UserHold.Apply(policy.Apply(evidence)); // the user's emergency block last: it removes everything
+        // Each step only removes paths: network form / clients, approved networks, then the user's emergency block.
+        var scoped = NetworkScope.From(o).Apply(policy.Apply(evidence), adapterFacts ?? ClaudeGuard.Wfp.Loopback.SystemTables.ReadAdapterFacts);
+        var result = UserHold.Apply(scoped);
         return !o.UsesAdapters && policy.Clients is not null
             ? result with { Notes = [.. result.Notes, "Protection:Path:Clients applies to the Adapters source only"] }
             : result;

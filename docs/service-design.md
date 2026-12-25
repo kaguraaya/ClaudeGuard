@@ -211,6 +211,22 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
+## Approved networks, step 1 (work package F)
+
+`Protection:Path:LocalNetworks` and `TunNetworks` (CIDR lists; user settings `localNetworks` / `tunNetworks`) feed `NetworkScope`. It runs after the network form and client policy and before the user hold, and like both it only removes paths:
+
+**Reading the adapters.** One `GetAdaptersAddresses` call (`SystemTables.ReadAdapterFacts`) gives each adapter's LUID, state, type, unicast addresses and gateways. The call is made only when a list is set.
+
+**Local networks.** At least one adapter must be up, have a gateway, not be one of the evidence's TUN adapters nor of loopback, virtual or tunnel type, and hold an address in a listed network. Otherwise no path is kept.
+
+**TUN networks.** Each TUN path is kept only if its adapter's address or a gateway is listed. Loopback proxy paths are kept.
+
+**Failing closed.** An entry that is not a network, or adapters that cannot be read, withhold every path (`Withheld: policy`).
+
+**Privacy.** Addresses stay in memory. Notes and the status name the configured networks and the verdict, never an adapter's address.
+
+**What it proves.** A local fact only: it does not prove the public exit. Step 2, an external exit check, is a new resident external request and needs the user's consent before it is built.
+
 ## Emergency block and exit (work package B)
 
 **The hold.**

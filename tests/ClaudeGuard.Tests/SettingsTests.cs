@@ -184,15 +184,19 @@ public class SettingsDraftTests
             CoreExecutable = @"C:\Program Files\Core\mihomo.exe",
             CoreController = "127.0.0.1:9090",
             CorePorts = "7890 7891",
+            LocalNetworks = "192.168.1.0/24, fd00::/8",
         };
         var args = SettingsDraft.Assignments(Default, desired);
+        Assert.Contains("local-networks=192.168.1.0/24,fd00::/8", args);
+        Assert.DoesNotContain(args, a => a.StartsWith("tun-networks", StringComparison.Ordinal));
+        Assert.Equal(["local-networks=none"], SettingsDraft.Assignments(desired, desired with { LocalNetworks = " " }));
         Assert.Contains("require=tun", args);
         Assert.Contains("clients=ClashVergeRev", args);
         Assert.Contains("block-inbound=on", args);
         Assert.Contains("custom-core.ports=7890,7891", args);
         var (changes, error) = SettingsCli.Parse(args, new CustomCoreOptions());
         Assert.Null(error);
-        Assert.Equal(4, changes.Count);
+        Assert.Equal(5, changes.Count); // require, clients, inbound, core, local networks
 
         // Ticking every client again = all.
         Assert.Equal(["clients=all"], SettingsDraft.Assignments(Default with { Chosen = ["require"], Clients = ["V2rayN"] }, Default with { Chosen = ["require"], Clients = [.. PathPolicy.KnownClients] }));

@@ -236,6 +236,23 @@ try {
     Check "release: permitted again on the verified path" ($released -ge 0 -and (Probe "127.0.0.1" $proxy.Port).ok) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
     Check "release: hold file removed" (-not (Test-Path (Join-Path $env:ProgramData "ClaudeGuard\hold.json")))
 
+    # --- Approved networks, step 1 (WP-F): local addresses only, no external request ---
+    $nic = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq "Up" } | Select-Object -First 1
+    $nicIp = $nic.IPv4Address | Select-Object -First 1
+    $subnet = [System.Net.IPNetwork]::new([System.Net.IPAddress]::Parse($nicIp.IPAddress), [int]$nicIp.PrefixLength)
+    $subnet = [System.Net.IPNetwork]::Parse(("{0}/{1}" -f $subnet.BaseAddress, $subnet.PrefixLength))
+    $out = (& $Exe --settings set local-networks=203.0.113.0/24 --yes) -join "`n"
+    $away = Wait-Until { $s = Read-Status; $s -and $s.enforcement.permits -eq 0 -and ($s.evidence.notes -match "no active adapter is on 203.0.113.0/24") } 15
+    $statusText = Get-Content $StatusFile -Raw
+    Check "approved networks: not on the listed network -> no permit" ($away -ge 0 -and -not (Probe "127.0.0.1" $proxy.Port 1000).ok) "$out | $statusText"
+    Check "approved networks: the adapter's address is not in the status" (-not $statusText.Contains($nicIp.IPAddress))
+    $out = (& $Exe --settings set "local-networks=$($subnet.BaseAddress)/$($subnet.PrefixLength)" --yes) -join "`n"
+    $onHome = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and ($s.evidence.notes -match "Approved networks: on ") } 15
+    Check "approved networks: on the runner's own subnet -> permitted" ($onHome -ge 0 -and (Probe "127.0.0.1" $proxy.Port).ok) "$out | $(Get-Content $StatusFile -Raw)"
+    & $Exe --settings set local-networks=default --yes | Out-Null
+    $back = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and -not ($s.evidence.notes -match "Approved networks") } 15
+    Check "approved networks: back to default (not checked)" ($back -ge 0)
+
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 
