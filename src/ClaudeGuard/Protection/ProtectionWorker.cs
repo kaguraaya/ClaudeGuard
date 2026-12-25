@@ -356,16 +356,13 @@ public sealed class ProtectionWorker : BackgroundService
     {
         var handler = new ClaudeGuard.Control.ControlHandler(
             status: () => _latest is { } l ? ProtectionFiles.StatusDocument(l.Status, l.Notes, SettingsReport.From(_options.CurrentValue, UserSettings.Current())) : null,
-            recheck: () =>
-            {
-                UserSettings.CheckForChange(); // a CLI that just wrote the file nudges with a recheck
-                recheck.Signal();
-            },
+            recheck: recheck.Signal,
             setRuleCheck: mode => UserSettings.Set(UserSettings.RuleCheckKey, mode.ToString(), DateTime.UtcNow),
             requestRetry: ClaudeGuard.Adapters.RuleCheckRetry.Request,
             utcNow: () => DateTime.UtcNow,
             audit: m => _logger.LogWarning("Control: {Change}", m),
-            ruleCheckMode: () => ClaudeGuard.Adapters.RuleCheckModes.Parse(UserSettings.RuleCheck(out _) ?? _options.CurrentValue.Path.RuleCheck));
+            ruleCheckMode: () => ClaudeGuard.Adapters.RuleCheckModes.Parse(UserSettings.RuleCheck(out _) ?? _options.CurrentValue.Path.RuleCheck),
+            onRequest: UserSettings.CheckForChange); // a CLI that just wrote the file nudges; a change re-evaluates by itself
         var server = ClaudeGuard.Control.ControlServer.TryStart(handler, m => _logger.LogWarning("{Message}", m), out var problem);
         if (server is null)
         {

@@ -23,7 +23,10 @@ public sealed class ControlHandlerTests
         setRuleCheck: m => { if (_setterThrows is not null) throw _setterThrows; _changes.Add(m.ToString()); },
         requestRetry: () => _changes.Add("retry"),
         utcNow: () => _now,
-        audit: _audit.Add);
+        audit: _audit.Add,
+        onRequest: () => _probes++);
+
+    private int _probes;
 
     private static JsonObject Call(ControlHandler h, string json, ControlCaller caller) => h.Handle(Encoding.UTF8.GetBytes(json), caller);
 
@@ -48,6 +51,17 @@ public sealed class ControlHandlerTests
         _now += ControlHandler.RecheckInterval;
         Assert.True(Call(h, """{"op":"recheck"}""", User)["started"]!.GetValue<bool>());
         Assert.Equal(2, _rechecks);
+    }
+
+    [Fact]
+    public void SettingsProbe_RunsOnEveryRequest_EvenARateLimitedRecheck()
+    {
+        // A CLI that writes user-settings.json right after another re-check must still get it applied.
+        var h = Handler();
+        Call(h, """{"op":"recheck"}""", User);
+        Assert.False(Call(h, """{"op":"recheck"}""", Admin)["started"]!.GetValue<bool>());
+        Call(h, """{"op":"status"}""", User);
+        Assert.Equal(3, _probes);
     }
 
     [Theory]

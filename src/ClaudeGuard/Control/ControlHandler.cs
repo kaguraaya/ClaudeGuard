@@ -35,7 +35,8 @@ public sealed class ControlHandler(
     Action requestRetry,
     Func<DateTime> utcNow,
     Action<string> audit,
-    Func<RuleCheckMode>? ruleCheckMode = null)
+    Func<RuleCheckMode>? ruleCheckMode = null,
+    Action? onRequest = null)
 {
     /// <summary>An early re-check is honoured at most this often (a local user cannot keep the service busy).</summary>
     public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
@@ -65,6 +66,10 @@ public sealed class ControlHandler(
         {
             return Error("bad-request", "the request is not valid JSON");
         }
+
+        // Cheap (the service passes one stat call on user-settings.json) and not rate-limited:
+        // a CLI that wrote the settings right after another re-check still gets them applied.
+        onRequest?.Invoke();
 
         switch (op)
         {
