@@ -4,7 +4,8 @@ using Xunit;
 
 namespace ClaudeGuard.Tests;
 
-/// <summary>Uses a private ProtectionFiles.Directory; the only test class that changes it.</summary>
+/// <summary>Uses a private ProtectionFiles.Directory (serialised with the other classes that change it).</summary>
+[Collection("UserSettingsFile")]
 public sealed class RuleCheckCliTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "cg-rulecheck-" + Guid.NewGuid().ToString("N"));

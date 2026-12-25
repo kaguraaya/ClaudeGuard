@@ -184,6 +184,17 @@ try {
     $results.settingsApplied = Read-Status
     Check "settings: Require=Tun withholds the local proxy port at once (blockCause not-approved)" ($applied -ge 0) ($results.settingsApplied | ConvertTo-Json -Depth 6 -Compress)
     $results.settingsAppliedMs = if ($applied -ge 0) { $applied } else { $null }
+    if ($applied -lt 0) {
+        # Why not: what the CLI said, what the live service reads, the file and its ACL, the service log.
+        $results.settingsDiagnosis = [ordered]@{
+            cliOutput = $out
+            live = ((& $Exe --control status) -join "`n" | ConvertFrom-Json).status.settings
+            file = Get-Content (Join-Path $env:ProgramData "ClaudeGuard\user-settings.json") -Raw -ErrorAction SilentlyContinue
+            acl = (& icacls (Join-Path $env:ProgramData "ClaudeGuard\user-settings.json")) -join " | "
+            serviceLog = @((Get-ChildItem (Join-Path $env:ProgramData "ClaudeGuard\logs") -Filter "guardian-*.log" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -ErrorAction SilentlyContinue }) | Select-String -Pattern "Settings|settings|Control|Inbound" | Select-Object -Last 15 | ForEach-Object { $_.Line })
+        }
+        Write-Host ("settings diagnosis: " + ($results.settingsDiagnosis | ConvertTo-Json -Depth 6))
+    }
     $p = Probe "127.0.0.1" $proxy.Port 1000
     Check "settings: protected app blocked from the proxy port under Require=Tun" (-not $p.ok) $p
     $inbound = Wait-Until { $s = Read-Status; $s -and @($s.enforcement.apps | Where-Object { $_.inboundBlocked -eq $true }).Count -gt 0 } 15

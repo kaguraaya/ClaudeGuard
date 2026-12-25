@@ -207,3 +207,45 @@ public class SettingsDraftTests
         Assert.False(SettingsDraft.Matches(Default, desired));
     }
 }
+
+[Collection("UserSettingsFile")]
+public sealed class UserSettingsLiveTests : IDisposable
+{
+    private readonly string _saved = ClaudeGuard.Protection.ProtectionFiles.Directory;
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "cg-settings-" + Guid.NewGuid().ToString("N"));
+
+    public UserSettingsLiveTests() => ClaudeGuard.Protection.ProtectionFiles.Directory = _dir;
+
+    public void Dispose()
+    {
+        ClaudeGuard.Protection.ProtectionFiles.Directory = _saved;
+        ClaudeGuard.Protection.UserSettings.CheckForChange();
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public void ServiceWiring_SeesAWrittenFile_AndRecomputesTheOptions()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Microsoft.Extensions.DependencyInjection.OptionsServiceCollectionExtensions.Configure<ClaudeGuard.Protection.ProtectionOptions>(services, _ => { });
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<ClaudeGuard.Protection.ProtectionOptions>, ClaudeGuard.Protection.UserSettingsOverlay>(services);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.Extensions.Options.IOptionsChangeTokenSource<ClaudeGuard.Protection.ProtectionOptions>, ClaudeGuard.Protection.UserSettingsChangeTokenSource>(services);
+        using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+        var monitor = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<ClaudeGuard.Protection.ProtectionOptions>>(provider);
+
+        ClaudeGuard.Protection.UserSettings.CheckForChange(); // the service's first look: no file
+        Assert.Equal("Any", monitor.CurrentValue.Path.Require);
+        var changes = 0;
+        using var subscription = Microsoft.Extensions.Options.OptionsMonitorExtensions.OnChange(monitor, _ => changes++);
+
+        // Another process writes the file (no in-process notification), then the service checks.
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(ClaudeGuard.Protection.UserSettings.FilePath, """{ "require": "Tun", "blockInbound": true }""");
+        ClaudeGuard.Protection.UserSettings.CheckForChange();
+
+        Assert.True(changes >= 1);
+        Assert.Equal("Tun", monitor.CurrentValue.Path.Require);
+        Assert.True(monitor.CurrentValue.BlockInbound);
+        Assert.Contains("require", ClaudeGuard.Protection.UserSettings.Current().Chosen);
+    }
+}

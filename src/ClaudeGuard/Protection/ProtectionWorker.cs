@@ -385,7 +385,8 @@ public sealed class ProtectionWorker : BackgroundService
         // and logged at most once a minute (status file freshness), changes at once.
         RunLog.CountCheck();
         var o = _options.CurrentValue;
-        var key = $"{status.State}|{status.Evidence.Fingerprint}|{string.Join(";", status.Evidence.Notes)}|{string.Join(";", status.Problems)}|{o.Path.Require}|{string.Join(",", o.Path.Clients)}|{o.Path.RuleCheck}|{o.BlockInbound}|{o.Path.CustomCore.Executable}";
+        var user = UserSettings.Current(); // what the service read, even when nothing effective changed (a rejected file)
+        var key = $"{status.State}|{status.Evidence.Fingerprint}|{string.Join(";", status.Evidence.Notes)}|{string.Join(";", status.Problems)}|{string.Join(";", notes)}|{o.Path.Require}|{string.Join(",", o.Path.Clients)}|{o.Path.RuleCheck}|{o.BlockInbound}|{o.Path.CustomCore.Executable}|{string.Join(",", user.Chosen)}|{user.Problem}";
         if (key == _lastPublished && status.Utc - _lastPublishedUtc < TimeSpan.FromSeconds(55))
         {
             return;
