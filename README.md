@@ -63,6 +63,8 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
     "Source": "Adapters",                  // evidence from Clash Verge Rev / v2rayN (below); "Configured" = the lists below
     "EvidenceTtlSeconds": 5,               // Adapters: evidence is re-taken this often
     "RuleCheck": "Off",                    // optional rule-level DIRECT check (below); use --rule-check to change it
+    "Require": "Any",                      // approved network form: Any | Tun | LocalProxy (below)
+    "Clients": [],                         // only these clients give permits, e.g. ["ClashVergeRev"]; empty = any supported
     // Used only with "Source": "Configured":
     "TunInterfaceAliases": [ "Mihomo" ],   // a TUN adapter that counts as the verified path while up
     "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
@@ -143,6 +145,23 @@ connections from other machines are refused, also while the service is stopped. 
 off by default until the listeners of Claude Desktop and Claude Code have been checked on
 a real installation. CI proves the Block refuses connections and the loopback Permit lets
 them through; refusal of a real remote peer needs a second machine and is not yet tested.
+
+**Approved network form (`Require`, `Clients`; default: any verified path).** The
+verifier reports what it observed; this policy decides which observed paths may become
+permits, and it can only remove them.
+
+- `"Require": "Tun"`: only a verified TUN gives a permit. If the TUN is switched off or
+  cannot be verified, protected apps are blocked, even if the client's system-proxy port
+  is still verified. There is no fall-back to the port.
+- `"Require": "LocalProxy"`: only a verified local proxy port gives a permit, for setups
+  that never use TUN.
+- `"Clients": ["ClashVergeRev"]` (or `"V2rayN"`): when several proxy clients run, only the
+  listed ones give permits. The others are reported, never used.
+- An unknown value permits nothing, and the status says why.
+
+The default stays `"Any"`, so an existing system-proxy setup keeps working after an
+upgrade. Whether the default should become TUN-only is a separate decision. The status
+notes show the policy in force and any verified path it did not approve.
 
 **Rule check (optional, off by default).** A core in `rule` mode can still send some of
 Claude's connections DIRECT, for example through a `DOMAIN-SUFFIX,…,DIRECT` rule or a

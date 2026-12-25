@@ -91,6 +91,20 @@ public sealed class PathVerificationOptions
     /// </summary>
     public string RuleCheck { get; set; } = "Off";
 
+    /// <summary>
+    /// The network form the user approves (v4 §3.1): "Any" (default: a verified TUN or local
+    /// proxy port), "Tun" (TUN only: when the TUN is off or unverified, protected apps are
+    /// blocked; there is no fall-back to the system proxy port) or "LocalProxy" (local proxy
+    /// port only). Any other value permits nothing.
+    /// </summary>
+    public string Require { get; set; } = "Any";
+
+    /// <summary>
+    /// Only these proxy clients may give a permit ("ClashVergeRev", "V2rayN"). Empty = any
+    /// supported client. With several clients running, the others are reported, never used.
+    /// </summary>
+    public List<string> Clients { get; set; } = [];
+
     /// <summary>Exact interface aliases (e.g. a TUN adapter's name) that count as a verified path while up.</summary>
     public List<string> TunInterfaceAliases { get; set; } = [];
 

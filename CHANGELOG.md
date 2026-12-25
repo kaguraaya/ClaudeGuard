@@ -33,6 +33,12 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Approved network form (`Protection:Path:Require` = Any | Tun | LocalProxy, and
+  `Protection:Path:Clients`). It separates what the user approves from what was observed:
+  with `Tun`, a TUN that is off means no network, never a fall-back to the system-proxy
+  port; with `Clients`, other running proxy clients are reported but never used. Invalid
+  values permit nothing. The default (`Any`, all clients) is unchanged.
+
 - Long-run log: the service log records changes only (an unchanged state used to be
   logged, and sent to the Event Log, about once a minute). It adds a resource heartbeat
   every `Protection:HeartbeatMinutes` (15). Files roll daily or at 2 MB, with at most 31

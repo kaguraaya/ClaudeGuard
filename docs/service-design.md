@@ -191,6 +191,21 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
+## Approved network form (`Protection:Path:Require`, `Clients`)
+
+- **What it does.** `PathPolicy` is applied after verification by `SelectingPathVerifier`,
+  so it covers both sources. It only removes paths:
+  - `Tun` keeps `VerifiedPath.Interface`;
+  - `LocalProxy` keeps `VerifiedPath.LoopbackProxy`;
+  - `Any` (the default) keeps both;
+  - an invalid value keeps nothing.
+- **Clients.** `Clients` filters observations by client inside `AdapterPathVerifier.Decide`
+  (Adapters source only). A non-approved client gets a note and no permit.
+- **Fingerprint.** When paths are removed, the fingerprint gains `|policy:<Require>`. When
+  none are left, the evidence has no path and an empty fingerprint, so the permit is revoked
+  through the normal path.
+- **Not a fall-back.** An unmet requirement never moves the permit to another path or client.
+
 ## Inbound blocking (optional, D-026)
 
 With `Protection:BlockInbound`, `WfpEnforcement` adds per protected app, from the static

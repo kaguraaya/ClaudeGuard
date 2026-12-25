@@ -361,6 +361,63 @@ public class AdapterPathVerifierTests
         Assert.Null(e.ExpiresUtc);
     }
 
+    private static PathEvidence WithPolicy(string require, string[] clients, IReadOnlyList<ListenerInfo> listeners, params ProxyObservation[] obs)
+    {
+        var policy = PathPolicy.From(new PathVerificationOptions { Require = require, Clients = [.. clients] });
+        return policy.Apply(AdapterPathVerifier.Decide(obs, listeners, Luid, Ttl, T, null, policy));
+    }
+
+    [Fact]
+    public void Policy_Default_ChangesNothing()
+    {
+        var plain = Decide([L(7897, 10)], Clash(Mihomo(ports: 7897)));
+        var policy = WithPolicy("Any", [], [L(7897, 10)], Clash(Mihomo(ports: 7897)));
+        Assert.Equal(plain.Paths, policy.Paths);
+        Assert.Equal(plain.Fingerprint, policy.Fingerprint);
+        Assert.True(PathPolicy.From(new PathVerificationOptions()).IsDefault);
+    }
+
+    [Fact]
+    public void Policy_TunOnly_DropsThePort_AndTunOffMeansNoPermit()
+    {
+        var both = WithPolicy("Tun", [], [L(7897, 10)], Clash(Mihomo(ports: 7897)));
+        Assert.Equal([new VerifiedPath.Interface(Luid(20))], both.Paths);
+        Assert.Contains("policy:Tun", both.Fingerprint, StringComparison.Ordinal);
+        Assert.Contains(both.Notes, n => n.Contains("1 verified path(s) not approved", StringComparison.Ordinal));
+
+        // TUN switched off: the system-proxy port is still verified, but not approved: blocked.
+        var tunOff = WithPolicy("tun", [], [L(7897, 10)], Clash(Mihomo(tun: false, ports: 7897), tunUp: false));
+        Assert.False(tunOff.HasPath);
+        Assert.Equal(string.Empty, tunOff.Fingerprint);
+        Assert.Contains(tunOff.Notes, n => n.Contains("TUN only", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Policy_LocalProxyOnly_DropsTheTun()
+    {
+        var e = WithPolicy("LocalProxy", [], [L(7897, 10)], Clash(Mihomo(ports: 7897)));
+        Assert.Equal([new VerifiedPath.LoopbackProxy(7897)], e.Paths);
+    }
+
+    [Fact]
+    public void Policy_Clients_OtherClientsAreReportedNeverUsed()
+    {
+        var e = WithPolicy("Any", ["V2rayN"], [L(7897, 10)], Clash(Mihomo(ports: 7897)));
+        Assert.False(e.HasPath);
+        Assert.Contains(e.Notes, n => n.Contains("not an approved client", StringComparison.Ordinal));
+        Assert.True(WithPolicy("Any", ["clashvergerev"], [L(7897, 10)], Clash(Mihomo(ports: 7897))).HasPath);
+    }
+
+    [Theory]
+    [InlineData("TUN-please", new string[0])]
+    [InlineData("Any", new[] { "Nekoray" })]
+    public void Policy_InvalidValues_FailClosed(string require, string[] clients)
+    {
+        var e = WithPolicy(require, clients, [L(7897, 10)], Clash(Mihomo(ports: 7897)));
+        Assert.False(e.HasPath);
+        Assert.Contains(e.Notes, n => n.Contains("Protection:Path:", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ClashTun_WithController_PermitsTheTunAndPort()
     {
@@ -503,8 +560,28 @@ public class AdapterPathVerifierTests
         Assert.Equal("configured", (await selector.VerifyAsync(TestContext.Current.CancellationToken)).Source);
     }
 
+    [Fact]
+    public async Task Selector_AppliesTheApprovedNetworkFormToBothSources()
+    {
+        var options = new PathVerificationOptions { Require = "Tun" };
+        var both = new FixedPaths([new VerifiedPath.Interface(5), new VerifiedPath.LoopbackProxy(7890)]);
+        var selector = new SelectingPathVerifier(() => options, both, both);
+        Assert.Equal([new VerifiedPath.Interface(5)], (await selector.VerifyAsync(TestContext.Current.CancellationToken)).Paths);
+        options.Source = "Configured";
+        options.Require = "LocalProxy";
+        options.Clients = ["V2rayN"];
+        var e = await selector.VerifyAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([new VerifiedPath.LoopbackProxy(7890)], e.Paths);
+        Assert.Contains(e.Notes, n => n.Contains("Adapters source only", StringComparison.Ordinal));
+    }
+
     private sealed class Fixed(string source) : IPathVerifier
     {
         public Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken) => Task.FromResult(new PathEvidence([], "", source, []));
+    }
+
+    private sealed class FixedPaths(IReadOnlyList<VerifiedPath> paths) : IPathVerifier
+    {
+        public Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken) => Task.FromResult(new PathEvidence(paths, "fp", "fixed", []));
     }
 }

@@ -87,6 +87,19 @@ public class OptionsDefaultsTests
     }
 
     [Fact]
+    public void NetworkPolicy_DefaultsToAnyVerifiedPath_InCodeAndShippedConfiguration()
+    {
+        var code = new ClaudeGuard.Protection.PathVerificationOptions();
+        Assert.Equal("Any", code.Require);
+        Assert.Empty(code.Clients);
+        var shipped = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(shipped), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+        var path = doc.RootElement.GetProperty("Protection").GetProperty("Path");
+        Assert.Equal("Any", path.GetProperty("Require").GetString());
+        Assert.Equal(0, path.GetProperty("Clients").GetArrayLength());
+    }
+
+    [Fact]
     public void ControlPipe_IsOnInCodeAndShippedConfiguration()
     {
         Assert.True(new ClaudeGuard.Protection.ProtectionOptions().ControlPipe);

@@ -97,7 +97,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
             ruleNotes.Add(settingsProblem);
         }
 
-        var evidence = Decide(observations, _listeners(), _indexToLuid, ttl, _now(), blocks);
+        var evidence = Decide(observations, _listeners(), _indexToLuid, ttl, _now(), blocks, PathPolicy.From(options));
         return ruleNotes.Count == 0 ? evidence : evidence with { Notes = [.. evidence.Notes, .. ruleNotes] };
     }
 
@@ -200,7 +200,8 @@ public sealed class AdapterPathVerifier : IPathVerifier
         Func<uint, ulong> indexToLuid,
         TimeSpan ttl,
         DateTime now,
-        IReadOnlyDictionary<ProxyClient, string>? ruleBlocks = null)
+        IReadOnlyDictionary<ProxyClient, string>? ruleBlocks = null,
+        PathPolicy? policy = null)
     {
         if (observations.Count == 0)
         {
@@ -220,6 +221,12 @@ public sealed class AdapterPathVerifier : IPathVerifier
             var controllerCore = c is null ? null : o.Cores.FirstOrDefault(p => p.Pid == c.ServerPid && p.Path is not null);
             var proxied = c?.RoutesThroughProxy == true && controllerCore is not null;
             var mode = c?.Mode?.ToLowerInvariant() ?? "?";
+
+            if (policy is not null && !policy.AllowsClient(o.Client.ToString()))
+            {
+                notes.Add($"{name}: not an approved client (Protection:Path:Clients): its paths are not used");
+                continue;
+            }
 
             if (o.Verdict == PathVerdict.CoreDirect)
             {
@@ -318,6 +325,15 @@ public sealed class AdapterPathVerifier : IPathVerifier
 /// <summary>Chooses the verifier per call from Protection:Path:Source, so a configuration change applies without a restart.</summary>
 public sealed class SelectingPathVerifier(Func<PathVerificationOptions> options, IPathVerifier configured, IPathVerifier adapters) : IPathVerifier
 {
-    public Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken) =>
-        options().UsesAdapters ? adapters.VerifyAsync(cancellationToken) : configured.VerifyAsync(cancellationToken);
+    /// <summary>The user's approved network form (Protection:Path:Require) applies to both sources; it only removes paths.</summary>
+    public async Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken)
+    {
+        var o = options();
+        var evidence = await (o.UsesAdapters ? adapters.VerifyAsync(cancellationToken) : configured.VerifyAsync(cancellationToken)).ConfigureAwait(false);
+        var policy = PathPolicy.From(o);
+        var result = policy.Apply(evidence);
+        return !o.UsesAdapters && policy.Clients is not null
+            ? result with { Notes = [.. result.Notes, "Protection:Path:Clients applies to the Adapters source only"] }
+            : result;
+    }
 }
