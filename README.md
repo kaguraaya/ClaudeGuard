@@ -592,8 +592,9 @@ Requirements: Windows 10/11 x64 and the .NET 10 Desktop Runtime. Read [What is v
 
 **Making a release** (maintainers):
 1. Set `VersionPrefix` / `VersionSuffix` in `Directory.Build.props` and update `CHANGELOG.md`.
-2. Merge into `main`.
-3. Push the tag: `git tag v0.3.1-beta && git push origin v0.3.1-beta`.
+2. Merge into `main`. A push to `main` that carries a version with no tag yet is
+   published, and the release creates the tag `v<version>` on that commit. Pushing the
+   tag by hand (`git tag v0.3.1-beta && git push origin v0.3.1-beta`) works too.
 
 The Release workflow then publishes, but only when all of its checks pass:
 - the tag equals the version in `Directory.Build.props`;

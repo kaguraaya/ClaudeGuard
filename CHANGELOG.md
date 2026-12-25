@@ -32,6 +32,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
   - The diagnostics report is redacted.
   - Stop restores protection.
 
+- Release workflow: a new version reaching `main` is published automatically. The release
+  creates the tag `v<version>`, after the same checks: unit tests and CI success on that
+  commit. Pushing a version tag by hand still works.
+
 ### Fixed (v0.3.1)
 
 - Control pipe: an elevated administrator was never recognised under the real service.

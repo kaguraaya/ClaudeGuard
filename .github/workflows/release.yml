@@ -1,17 +1,22 @@
 name: Release
 
-# Publishes a GitHub Release when a version tag (v0.3.0-beta, v1.0.0, ...) is pushed.
-# Gates, in order: the tag equals the version in Directory.Build.props; the tagged commit is
-# on main; the unit tests pass; the CI workflow succeeded for that commit (waited for).
+# Publishes a GitHub Release for each new version:
+# - a push to main whose Directory.Build.props carries a version with no tag yet publishes
+#   it (the release creates tag v<version> on that commit): merging a new version releases it;
+# - or a version tag (v0.3.1-beta, v1.0.0, ...) pushed by hand.
+# Gates, in order: the tag equals the version in Directory.Build.props; the commit is on
+# main; the unit tests pass; the CI workflow succeeded for that commit (waited for).
 # A version with a suffix (-beta, -rc.1) is published as a pre-release.
 # By hand (workflow_dispatch) it only builds and keeps the files as a workflow artifact:
-# nothing is published, so the packaging can be checked before a tag is pushed.
+# nothing is published, so the packaging can be checked first.
 # Write access is limited to the publish job, which runs no repository code.
 # A push to a feature branch that changes the packaging also runs the build (never publishes).
+# (A version change always touches Directory.Build.props, so the paths filter below also
+# selects the pushes to main that may carry a new version.)
 on:
   push:
     tags: ["v*"]
-    branches: ["feature/**"]
+    branches: ["main", "feature/**"]
     paths:
       - ".github/workflows/release.yml"
       - "installer/**"
@@ -38,6 +43,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,13 +59,21 @@ jobs:
           $prefix = ($props.Project.PropertyGroup | ForEach-Object { $_.VersionPrefix } | Where-Object { $_ } | Select-Object -First 1)
           $suffix = ($props.Project.PropertyGroup | ForEach-Object { $_.VersionSuffix } | Where-Object { $_ } | Select-Object -First 1)
           $version = if ($suffix) { "$prefix-$suffix" } else { $prefix }
+          $publish = "false"
           if ($env:GITHUB_REF_TYPE -eq "tag") {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match the version v$version in Directory.Build.props" }
             git fetch --no-tags origin main
             git merge-base --is-ancestor $env:GITHUB_SHA origin/main
             if ($LASTEXITCODE -ne 0) { throw "The tagged commit is not on main: releases are made from main only" }
+            $publish = "true"
+          }
+          elseif ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF -eq "refs/heads/main") {
+            # A new version on main is published once: only while no tag v<version> exists.
+            $existing = git ls-remote --tags origin "refs/tags/v$version"
+            if ($existing) { "v$version is already tagged: build only" >> $env:GITHUB_STEP_SUMMARY } else { $publish = "true" }
           }
           "version=$version" >> $env:GITHUB_OUTPUT
+          "publish=$publish" >> $env:GITHUB_OUTPUT
           "prerelease=$(if ($suffix) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
           "Version $version (pre-release: $([bool]$suffix))" >> $env:GITHUB_STEP_SUMMARY
       - name: Unit tests
@@ -130,7 +144,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: github.ref_type == 'tag'
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -141,7 +155,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
-      - name: Wait for CI on the tagged commit
+      - name: Wait for CI on the commit
         run: |
           for i in $(seq 1 50); do
             ok=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count')
@@ -156,6 +170,12 @@ jobs:
       - name: Create the release
         run: |
           pre=""; if [ "${{ needs.build.outputs.prerelease }}" = "true" ]; then pre="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" out/release/* --verify-tag $pre \
+          tag="v$VERSION"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            target="--verify-tag"
+          else
+            target="--target $GITHUB_SHA"   # a new version on main: the release creates its tag on this commit
+          fi
+          gh release create "$tag" out/release/* $target $pre \
             --title "ClaudeGuard $VERSION" --notes-file out/release-notes.md
-          echo "Published $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $tag" >> "$GITHUB_STEP_SUMMARY"
