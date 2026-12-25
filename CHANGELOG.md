@@ -18,7 +18,7 @@ and this project uses [Semantic Versioning](https://semver.org/).
   - **How it stops.** It ends by itself, an emergency block wins over it, and a stopped service
     removes its dynamic permit.
   - **The file.** The state file is admin-only, and an untrusted file means protected.
-- Diagnostics report: `ClaudeGuard.exe --diagnose [--out FILE]`, and the tray menu. Fields are
+- Diagnostics report: `ClaudeGuard.exe --feedback-report [--out FILE]`, and the tray menu. Fields are
   whitelisted. Full paths, IP addresses, user names, controller endpoints and network values are
   removed. The tray writes it to a file and opens it, so it can be read before sharing.
 - First-use guide: `docs/first-use.md` and `docs/first-use.zh-CN.md`. It covers observing,

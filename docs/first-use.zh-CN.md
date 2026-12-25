@@ -68,7 +68,7 @@ ClaudeGuard 不会结束 Claude，不会修改你的代理设置，也不会改�
 
 ## 3. 生成诊断报告并发送
 
-托盘菜单选 **Create a diagnostics report (to read, then share)**，会打开一个文件。先读一遍，再贴到反馈中。命令行方式：`ClaudeGuard.exe --diagnose --out report.json`。
+托盘菜单选 **Create a diagnostics report (to read, then share)**，会打开一个文件。先读一遍，再贴到反馈中。命令行方式：`ClaudeGuard.exe --feedback-report --out report.json`。
 
 报告只包含白名单字段：
 - ClaudeGuard 的状态和原因；

@@ -258,10 +258,10 @@ try {
     & $Exe --control release | Out-Null
     $again = Wait-Until { $s = Read-Status; $s -and $s.state -eq "Observing" } 15
     Check "observe: resumes after the release while its time is not up" ($again -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
-    $diag = (& $Exe --diagnose) -join "`n"
+    $diag = (& $Exe --feedback-report) -join "`n"
     $diagOk = $LASTEXITCODE -eq 0
     $diagJson = try { $diag | ConvertFrom-Json } catch { $null }
-    Check "diagnose: whitelisted report, no full path or address (exit 0)" ($diagOk -and $diagJson -and $diagJson.status.state -eq "Observing" -and $diag -notmatch '[A-Za-z]:\\\\' -and $diag -notmatch '127\.0\.0\.1') $diag
+    Check "feedback report: whitelisted report, no full path or address (exit 0)" ($diagOk -and $diagJson -and $diagJson.status.state -eq "Observing" -and $diag -notmatch '[A-Za-z]:\\\\' -and $diag -notmatch '127\.0\.0\.1') $diag
     $results.diagnoseReport = $diagJson
     $out = (& $Exe --observe stop) -join "`n"
     $stopped = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and -not $s.observe } 20

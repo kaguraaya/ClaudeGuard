@@ -147,7 +147,7 @@ if (args.Contains("--observe", StringComparer.OrdinalIgnoreCase))
     return await ClaudeGuard.Control.ObserveCli.RunAsync(args, Console.In, Console.Out);
 }
 
-if (args.Contains("--diagnose", StringComparer.OrdinalIgnoreCase))
+if (args.Contains("--feedback-report", StringComparer.OrdinalIgnoreCase))
 {
     // Privacy-safe report for feedback: whitelisted fields only, no addresses or full paths.
     return await ClaudeGuard.Diagnostics.DiagnosticReport.RunAsync(args, Console.Out);

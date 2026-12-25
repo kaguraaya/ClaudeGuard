@@ -573,7 +573,7 @@ The first run on a real desktop is the step CI cannot cover. Follow
   - **Emergency block.** An emergency block always wins.
   - **The file.** The period is kept in `observe.json`, which only Administrators and SYSTEM may
     write. A file that is missing, unreadable, too long or writable by others means protected.
-- **Diagnostics report** (`--diagnose [--out FILE]`, or the tray menu) for feedback.
+- **Diagnostics report** (`--feedback-report [--out FILE]`, or the tray menu) for feedback.
   - **What it contains.** Whitelisted fields: state, reasons, protected apps by file name, proxy
     client, core names and versions, TUN and mode facts, and settings, with networks reduced to
     counts.

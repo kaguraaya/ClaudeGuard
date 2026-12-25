@@ -84,7 +84,7 @@ Check the important cases with protection on:
 ## 3. Create a diagnostics report and send it
 
 Tray menu: **Create a diagnostics report (to read, then share)**. It opens a file. Read it,
-then paste it into your feedback. On the command line: `ClaudeGuard.exe --diagnose --out report.json`.
+then paste it into your feedback. On the command line: `ClaudeGuard.exe --feedback-report --out report.json`.
 
 The report contains whitelisted fields only:
 - ClaudeGuard's state and reasons;

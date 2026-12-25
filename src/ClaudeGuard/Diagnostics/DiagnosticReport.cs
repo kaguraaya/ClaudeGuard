@@ -8,7 +8,7 @@ using ClaudeGuard.Protection;
 namespace ClaudeGuard.Diagnostics;
 
 /// <summary>
-/// <c>ClaudeGuard.exe --diagnose [--out FILE]</c>: a report the user can read and paste into
+/// <c>ClaudeGuard.exe --feedback-report [--out FILE]</c>: a report the user can read and paste into
 /// feedback. It is built from the service's status, read from the control pipe or else the
 /// status file, plus the read-only proxy observation that <c>--observe-proxy</c> already makes.
 /// Fields are whitelisted. Addresses, networks, controller endpoints, user names and full
