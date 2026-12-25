@@ -151,9 +151,15 @@ public sealed class AdapterPathVerifier : IPathVerifier
             // Block mode: keep, release or set the latch.
             if (_latches.TryGetValue(o.Client, out var latch))
             {
-                var release = core is null || core.Pid != latch.CorePid || core.StartUtc != latch.CoreStart ? "the core restarted"
-                    : rules?.RulesFingerprint is { } fp && latch.RulesFingerprint is not null && fp != latch.RulesFingerprint ? "its rules changed"
-                    : retry is { } at && at > latch.SinceUtc ? "a retry was requested"
+                // Release only on positive evidence (D-039): the latched core process is gone
+                // (seen in the process snapshot, not inferred from a silent controller), or a
+                // check that actually ran shows changed rules or follows a retry request.
+                // Missing evidence (no controller, failed check, no fingerprint) keeps the block.
+                var latchedCoreRunning = o.Cores.Any(p => p.Pid == latch.CorePid && p.StartUtc == latch.CoreStart);
+                var checkRan = rules is { Problem: null };
+                var release = !latchedCoreRunning ? "the core exited or restarted"
+                    : checkRan && rules!.RulesFingerprint is { } fp && latch.RulesFingerprint is not null && fp != latch.RulesFingerprint ? "its rules changed"
+                    : checkRan && retry is { } at && at > latch.SinceUtc ? "a retry was requested"
                     : null;
                 if (release is not null && rules is not { Direct: > 0 })
                 {
@@ -162,6 +168,11 @@ public sealed class AdapterPathVerifier : IPathVerifier
                 }
                 else if (release is null)
                 {
+                    if (!checkRan && retry is { } pending && pending > latch.SinceUtc)
+                    {
+                        notes.Add($"{name}: a retry was requested, but the rule check could not run: block kept until a check runs");
+                    }
+
                     blocks[o.Client] = $"{name}: blocked by the rule check since {latch.SinceUtc:u}: the core's rules sent {latch.Direct} connection(s) of a protected app DIRECT. Released when its rules change, the core restarts, or 'ClaudeGuard.exe --rule-check retry'.";
                     continue;
                 }

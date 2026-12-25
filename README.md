@@ -173,7 +173,8 @@ Limits, also shown before you turn it on:
   replace them.
 - **It can cut Claude off on purpose.** In block mode, intentional DIRECT routing for
   Claude blocks it until the rules change, the core restarts, or you run
-  `--rule-check retry`. A failed check is reported, never treated as DIRECT.
+  `--rule-check retry`. A failed check is reported, never treated as DIRECT, and it never
+  lifts a block either: a retry takes effect at the next check that actually runs.
 - **Not every setup can be checked.** It needs a controller, so it cannot check v2rayN's
   Xray core or a controller protected by a secret. ClaudeGuard does not read the secret.
 

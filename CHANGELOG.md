@@ -10,6 +10,13 @@ and this project uses [Semantic Versioning](https://semver.org/).
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
 
+### Fixed (v0.3)
+
+- Rule check, Block mode: a controller that did not answer was read as a core restart and
+  released the block, and a retry released it while the check was failing. The block is now
+  released only on positive evidence (the latched core process is gone, or a check that ran
+  shows changed rules or follows the retry); unknown keeps it.
+
 ### Added (v0.3)
 
 - Optional inbound blocking (`Protection:BlockInbound`, off by default): persistent Block

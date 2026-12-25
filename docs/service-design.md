@@ -158,10 +158,12 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown, a rules fingerprint and the problem. They go to the status notes.
 - `Warn`: a note. `Block`: `Decide` gives the client no permit, and the client is latched
   with the core's pid and start time and the rules fingerprint (`/rules`: SHA-256 over
-  type, payload and target only). The latch is released when the core restarts, the
-  fingerprint changes, or the retry marker (`--rule-check retry`) is newer than the latch,
-  and only if the release check itself sees no DIRECT connection. A failed check neither
-  blocks nor releases.
+  type, payload and target only). The latch is released only on positive evidence: the
+  latched core process (pid and start time) is no longer in the process snapshot, or a
+  check that actually ran shows a changed fingerprint, or ran after the retry marker
+  (`--rule-check retry`) became newer than the latch. The release check itself must see no
+  DIRECT connection. A silent controller, a failed check or a missing fingerprint is
+  unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
 ## Inbound blocking (optional, D-026)

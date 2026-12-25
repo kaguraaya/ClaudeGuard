@@ -309,6 +309,60 @@ public class RuleCheckLatchTests
         Assert.Contains(notes, n => n.Contains("not treated as DIRECT", StringComparison.Ordinal));
     }
 
+    private static ProxyObservation ClashWithoutController(int pid = 10)
+    {
+        var core = new CoreProcess("verge-mihomo", pid, T, @"C:\Program Files\Clash Verge\verge-mihomo.exe", "1.0");
+        return ClashVergeRevClassifier.Classify(new SystemSnapshot([core], [new NetworkAdapterFact("Meta", true, 20)], T), null, null, null)!;
+    }
+
+    [Fact]
+    public void Block_ASilentControllerIsNotACoreRestart()
+    {
+        var v = Verifier();
+        v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(1))]);
+        // Same core process still running, controller does not answer: unknown, so the block stays.
+        Assert.Single(v.EvaluateRules(RuleCheckMode.Block, [ClashWithoutController()]).Blocks);
+        // The core process is gone from the snapshot: that is positive evidence of an exit.
+        Assert.Empty(v.EvaluateRules(RuleCheckMode.Block, [ClashWithoutController(pid: 12)]).Blocks);
+    }
+
+    [Fact]
+    public void Block_ARetryNeedsACheckThatRan()
+    {
+        var v = Verifier();
+        v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(1))]);
+        _retry = T.AddMinutes(1);
+        var (blocks, notes) = v.EvaluateRules(RuleCheckMode.Block, [Clash(RuleCheckFact.Failed("timeout"))]);
+        Assert.Single(blocks);
+        Assert.Contains(notes, n => n.Contains("could not run", StringComparison.Ordinal));
+        Assert.Single(v.EvaluateRules(RuleCheckMode.Block, [ClashWithoutController()]).Blocks);
+        Assert.Empty(v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(0))]).Blocks);
+    }
+
+    [Fact]
+    public void Block_AMissingFingerprintIsNotARulesChange()
+    {
+        var v = Verifier();
+        v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(1))]);
+        Assert.Single(v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(0, fingerprint: null))]).Blocks);
+    }
+
+    [Fact]
+    public void Block_AnotherCoreAnsweringWhileTheLatchedOneRuns_KeepsTheBlock()
+    {
+        var v = Verifier();
+        v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(1))]);
+        var other = Clash(Facts(0, "1:CC"), pid: 13);
+        var both = other with { Cores = [.. other.Cores, new CoreProcess("verge-mihomo", 10, T, @"C:\Program Files\Clash Verge\verge-mihomo.exe", "1.0")] };
+        // Rules fingerprint differs and the check ran, so this is released by "rules changed";
+        // without a fingerprint change it must stay.
+        Assert.Empty(v.EvaluateRules(RuleCheckMode.Block, [both]).Blocks);
+        v.EvaluateRules(RuleCheckMode.Block, [Clash(Facts(1, "1:DD"))]);
+        var same = Clash(Facts(0, "1:DD"), pid: 13);
+        var both2 = same with { Cores = [.. same.Cores, new CoreProcess("verge-mihomo", 10, T, @"C:\Program Files\Clash Verge\verge-mihomo.exe", "1.0")] };
+        Assert.Single(v.EvaluateRules(RuleCheckMode.Block, [both2]).Blocks);
+    }
+
     [Fact]
     public void Decide_RuleBlockRemovesTheClientsPermits()
     {
