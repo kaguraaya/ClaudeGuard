@@ -439,9 +439,12 @@ ARCHITECTURE.md / SECURITY.md
   with Off / Warn / Block and "Lift a rule-check block now". Warn and Block first show the
   same risk notice as the CLI and need your Yes. Every change then goes through the
   elevated CLI, so Windows asks for administrator approval.
-- **Inherited windows.** The windows inherited from the upstream kill switch (VPN
-  adapter, configuration, policy, backups, diagnostics) are grouped under **Inherited
-  tools**. Most of their settings do not affect the WFP backend.
+- **Inherited windows removed (D-054).** The windows inherited from the upstream kill
+  switch (VPN adapter, configuration, security policy, diagnostics) drove the inherited
+  backend, which is off. Two of them also conflicted with ClaudeGuard's rules: one offered
+  to end Claude on a breach, and one queried the public IP from outside. Their settings
+  are covered by the settings window. Inherited DNS/IPv6/firewall backups can still be
+  restored: **Restore an inherited backup...** appears only when such backups exist.
 
 **Settings window (v0.3).** Open it from the tray menu with **Settings...**. You can
 change, in one place:
@@ -504,26 +507,6 @@ protection: the service's WFP filters do. Its actions are:
 | Emergency Restore... / Panic Reset... | Both run `--panic-reset` (one UAC prompt): ClaudeGuard's filters are removed, and DNS/IPv6/firewall settings are restored only if backup files of the inherited backend exist. A running service puts its blocks back at its next check; use "Turn protection off" to keep them off. |
 | Exit tray (protection keeps running) | Closes the tray only; the service and its filters are unaffected. |
 
-**Inherited tools** (VPN adapter selection, configuration, Claude Security Policy
-profiles, backups, diagnostics) come from the upstream kill switch. Their settings drive
-the inherited backend, which is off: they do not change the WFP protection. They stay
-available, grouped, until equivalent settings exist in the new UI; removing them is your
-decision (00 §E).
-
-**VPN adapter selection** no longer requires hand-editing `Vpn:AdapterPatterns` in
-`appsettings.json`: "Select VPN Adapter..." enumerates every adapter (friendly name,
-description, type, status, manufacturer, MAC, index, GUID, IPv4/IPv6, gateway, DNS,
-driver), auto-detects likely VPN adapters against a built-in vendor keyword list
-(Fortinet, WireGuard, OpenVPN, Tailscale, Cisco AnyConnect, GlobalProtect, SonicWall,
-Palo Alto, AWS Client VPN, Azure VPN, SoftEther, NetMod), and persists a **structured,
-multi-identifier** selection (GUID, MAC, description, interface index, last-known
-alias) to `vpn-adapter.json` - `VpnDetectionService` resolves this in preference to the
-legacy pattern-matching, falling back through all five identifiers so a Windows rename
-never loses track of the adapter. "Validate Selected Adapter" runs the same
-`--diagnostics` sweep scoped to that adapter and shows green/red results for Adapter
-Found, Adapter Up, Gateway, DNS, Internet, Public IP, Firewall, Service, Permissions,
-Event Log, Configuration, and VPN Healthy.
-
 Built with WPF, not WinUI 3: WinUI 3's packaging model (MSIX or the Windows App SDK
 runtime) is incompatible with "single EXE, no installer dependency" - WPF was the
 explicitly-offered fallback for exactly this reason. `install.ps1` publishes the Tray
@@ -540,11 +523,9 @@ the Windows Service (Automatic start, configured failure recovery), installs and
 launches the Tray app (registered to start at every logon), and creates Start Menu
 (and, optionally, Desktop) shortcuts for both the Tray app and the uninstaller.
 
-Then use the Tray icon's **"Select VPN Adapter..."** menu item to pick your VPN
-adapter graphically, and **"Open Configuration"** for VPN client executable names, DNS
-kill-switch addresses, public IP providers, watchdog interval and
-log level - everything is selectable from the UI, no need to hand-edit
-`appsettings.json`.
+Then open the tray icon's **Settings...** to choose how Claude may reach the network
+(any verified path, TUN only, or local proxy port only), the approved proxy clients and
+the optional checks. The tray offers this choice once by itself.
 
 **Alternative - PowerShell scripts** (for development, or environments where running
 an installer .exe isn't an option):

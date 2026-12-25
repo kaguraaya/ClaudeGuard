@@ -35,6 +35,14 @@ at 0.1.0; entries below this one are the upstream project's history.
   - The status window shows the service's WFP facts and notes instead of inherited
     VPN/DNS/IPv6/IP fields; the status-file fallback reads the WFP status document.
 
+### Removed (v0.3, D-054)
+
+- Tray: the inherited VPN adapter, configuration, security policy and diagnostics windows.
+  - They drove the inherited backend, which is off.
+  - The configuration window offered to end Claude on a breach; the diagnostics window
+    queried the public IP from outside.
+  - The inherited backups window stays, shown only when backups exist.
+
 ### Added (v0.3)
 
 - Settings window in the tray and `--settings show|set`. They cover the network form,

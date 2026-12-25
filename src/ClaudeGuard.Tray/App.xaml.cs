@@ -230,15 +230,14 @@ public partial class App : System.Windows.Application
         menu.Items.Add("Turn protection off (Claude keeps running)...", null, async (_, _) => await SafeInvokeAsync("Turn protection off", DoDisableProtectionAsync));
         menu.Items.Add("Turn protection on (then start Claude)", null, async (_, _) => await SafeInvokeAsync("Turn protection on", DoEnableProtectionAsync));
         menu.Items.Add(new ToolStripSeparator());
-        // Inherited windows (v0.1 legacy backend): kept, grouped; most settings there do not
-        // affect the WFP backend. Removing them is a separate decision.
-        var inherited = new ToolStripMenuItem("Inherited tools");
-        inherited.DropDownItems.Add("Select VPN Adapter...", null, (_, _) => SafeInvoke("Select VPN Adapter", () => OpenWindow("AdapterSelectorWindow", () => new AdapterSelectorWindow())));
-        inherited.DropDownItems.Add("Run Diagnostics", null, (_, _) => SafeInvoke("Run Diagnostics", () => OpenWindow("DiagnosticsWindow", () => new DiagnosticsWindow())));
-        inherited.DropDownItems.Add("Open Configuration", null, (_, _) => SafeInvoke("Open Configuration", () => OpenWindow("ConfigWindow", () => new ConfigWindow())));
-        inherited.DropDownItems.Add("Claude Security Policy...", null, (_, _) => SafeInvoke("Claude Security Policy", () => OpenWindow("PolicyWindow", () => new PolicyWindow())));
-        inherited.DropDownItems.Add("Backups...", null, (_, _) => SafeInvoke("Backups", () => OpenWindow("BackupsWindow", () => new BackupsWindow())));
-        menu.Items.Add(inherited);
+        // Backups of the inherited backend (DNS / IPv6 / firewall snapshots) exist only on
+        // machines upgraded from the upstream kill switch: the entry shows only then (D-054).
+        // The other inherited windows were removed (D-054): their settings drove the
+        // inherited backend, which is off; one offered to end Claude on a breach and one
+        // queried the public IP from outside.
+        var backups = new ToolStripMenuItem("Restore an inherited backup...", null, (_, _) => SafeInvoke("Backups", () => OpenWindow("BackupsWindow", () => new BackupsWindow())));
+        menu.Items.Add(backups);
+        menu.Opening += (_, _) => backups.Visible = InheritedBackupsExist();
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Emergency Restore...", null, async (_, _) => await SafeInvokeAsync("Emergency Restore", () => DoResetAsync("Emergency Restore")));
         menu.Items.Add("Panic Reset...", null, async (_, _) => await SafeInvokeAsync("Panic Reset", () => DoResetAsync("Panic Reset")));
@@ -460,6 +459,18 @@ public partial class App : System.Windows.Application
         else
         {
             _statusWindow.Activate();
+        }
+    }
+
+    private static bool InheritedBackupsExist()
+    {
+        try
+        {
+            return Directory.Exists(GuardianPaths.BackupsDir) && Directory.EnumerateDirectories(GuardianPaths.BackupsDir).Any();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
