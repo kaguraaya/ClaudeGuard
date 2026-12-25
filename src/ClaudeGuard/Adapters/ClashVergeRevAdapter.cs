@@ -140,7 +140,8 @@ public static class ProxyObserver
         IControllerProbe probe,
         Func<string, (V2rayNSettings? Settings, string? Problem)> readV2rayNSettings,
         CancellationToken ct,
-        RuleCheckRequest? rules = null)
+        RuleCheckRequest? rules = null,
+        CustomCoreSpec? custom = null)
     {
         var result = new List<ProxyObservation>();
 
@@ -179,6 +180,45 @@ public static class ProxyObserver
         if (V2rayNClassifier.Classify(snapshot, Read, singBox, singBoxProblem) is { } v)
         {
             result.Add(v);
+        }
+
+        // The user-specified core: only its configured endpoint, only if served by a process
+        // running from its configured path.
+        if (custom is not null)
+        {
+            var cores = CustomCoreClassifier.Cores(snapshot, custom);
+            ControllerFact? fact = null;
+            string? problem = null;
+            if (cores.Count > 0)
+            {
+                if (custom.PipeName is { } pipe)
+                {
+                    (fact, problem) = await probe.QueryPipeAsync(pipe, cores.Select(p => p.Pid).ToHashSet(), ct, rules).ConfigureAwait(false);
+                }
+                else
+                {
+                    // Several processes from the same path (e.g. a client core and a chained one):
+                    // only the one that owns the controller port can answer (checked before connecting).
+                    var problems = new List<string>();
+                    foreach (var core in cores.Take(4))
+                    {
+                        (fact, problem) = await probe.QueryLoopbackApiAsync(core.Pid, custom.ControllerPort!.Value, ct, rules).ConfigureAwait(false);
+                        if (fact is not null)
+                        {
+                            break;
+                        }
+
+                        problems.Add(problem ?? "no answer");
+                    }
+
+                    problem = fact is null ? string.Join("; ", problems.Distinct()) : null;
+                }
+            }
+
+            if (CustomCoreClassifier.Classify(snapshot, custom, fact, problem) is { } x)
+            {
+                result.Add(x);
+            }
         }
 
         return result;

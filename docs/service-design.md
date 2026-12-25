@@ -211,6 +211,32 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
+## User-specified core (`Protection:Path:CustomCore`)
+
+`CustomCoreSpec.From` validates the setting. It accepts:
+- `Executable`: a full Windows path to an `.exe`, with no relative segments;
+- `Controller`: `pipe:NAME` or `127.0.0.1:PORT` / `localhost:PORT`. Anything else, LAN
+  addresses and URLs included, disables the custom core and is reported in the status.
+
+The snapshot opens processes with one more exact name, the executable's. Observation:
+
+1. **Pipe.** `QueryPipeAsync` connects only to the named pipe. It accepts the controller
+   only if the pipe's server PID is a process running from the configured path.
+2. **Port.** `QueryLoopbackApiAsync` is tried for each process from that path, at most 4.
+   The port must be owned only by that PID, which is checked before connecting, so only
+   the actual owner can answer.
+3. `CustomCoreClassifier` builds the observation (`ProxyClient.Custom`).
+4. `Decide` treats it like Clash Verge Rev:
+   - TUN only with an answering controller that does not report TUN off. The adapter is
+     the controller's `tun.device`; the configured `TunAdapter` may fill it in but not
+     contradict it.
+   - Ports only if owned solely by the core that answered.
+   - Nothing without a controller.
+
+The rule check and `Clients` (`"Custom"`) apply as for the built-in clients. A restart of
+the custom core is not seen by the process-start watch, which uses fixed names. It is
+noticed by the owner-exit wait, network events, or the evidence expiry (≤ 15 s).
+
 ## Approved network form (`Protection:Path:Require`, `Clients`)
 
 - **What it does.** `PathPolicy` is applied after verification by `SelectingPathVerifier`,

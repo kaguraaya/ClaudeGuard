@@ -27,7 +27,7 @@ namespace ClaudeGuard.Adapters;
 public sealed class AdapterPathVerifier : IPathVerifier
 {
     private readonly Func<PathVerificationOptions> _options;
-    private readonly Func<SystemSnapshot> _snapshot;
+    private readonly Func<string?, SystemSnapshot> _snapshot;
     private readonly IControllerProbe _probe;
     private readonly Func<string, (V2rayNSettings?, string?)> _readV2rayN;
     private readonly Func<IReadOnlyList<ListenerInfo>> _listeners;
@@ -58,7 +58,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
         Func<(string? Value, string? Problem)>? ruleCheckOverride = null)
     {
         _options = options;
-        _snapshot = snapshot ?? SystemSnapshot.Take;
+        _snapshot = snapshot is null ? SystemSnapshot.Take : _ => snapshot();
         _listeners = listeners ?? ListenerTable.Read;
         _probe = probe ?? new ControllerProbe(listeners: _listeners);
         _readV2rayN = readV2rayN ?? V2rayNClassifier.ReadSettingsFor;
@@ -88,13 +88,23 @@ public sealed class AdapterPathVerifier : IPathVerifier
             _latches.Clear();
         }
 
-        var snapshot = _snapshot();
-        var observations = await ProxyObserver.ObserveAsync(snapshot, _probe, _readV2rayN, cancellationToken, request).ConfigureAwait(false);
+        var (custom, customProblem) = CustomCoreSpec.From(options.CustomCore);
+        var snapshot = _snapshot(custom?.ProcessName);
+        var observations = await ProxyObserver.ObserveAsync(snapshot, _probe, _readV2rayN, cancellationToken, request, custom).ConfigureAwait(false);
         var ttl = TimeSpan.FromSeconds(Math.Clamp(options.EvidenceTtlSeconds, 2, 60));
         var (blocks, ruleNotes) = EvaluateRules(mode, observations);
         if (settingsProblem is not null)
         {
             ruleNotes.Add(settingsProblem);
+        }
+
+        if (customProblem is not null)
+        {
+            ruleNotes.Add(customProblem);
+        }
+        else if (custom is not null && observations.All(o => o.Client != ProxyClient.Custom))
+        {
+            ruleNotes.Add($"{custom.Label}: not running ({custom.Executable})");
         }
 
         var evidence = Decide(observations, _listeners(), _indexToLuid, ttl, _now(), blocks, PathPolicy.From(options));
@@ -117,7 +127,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
         var retry = _retryRequestedUtc();
         foreach (var o in observations)
         {
-            var name = o.Client == ProxyClient.ClashVergeRev ? "Clash Verge Rev" : "v2rayN";
+            var name = o.DisplayName;
             var c = o.Controller;
             var core = c is null ? null : o.Cores.FirstOrDefault(p => p.Pid == c.ServerPid);
             var rules = c?.Rules;
@@ -205,7 +215,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
     {
         if (observations.Count == 0)
         {
-            return PathEvidence.None("No supported proxy client running (Clash Verge Rev, v2rayN): protected apps stay blocked.");
+            return PathEvidence.None("No supported proxy client running (Clash Verge Rev, v2rayN, or the configured custom core): protected apps stay blocked.");
         }
 
         var paths = new List<VerifiedPath>();
@@ -216,7 +226,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
 
         foreach (var o in observations)
         {
-            var name = o.Client == ProxyClient.ClashVergeRev ? "Clash Verge Rev" : "v2rayN";
+            var name = o.DisplayName;
             notes.Add($"{name}: {o.Verdict} ({o.Combination}); checked: {o.Checked}");
             var c = o.Controller;
             var controllerCore = c is null ? null : o.Cores.FirstOrDefault(p => p.Pid == c.ServerPid && p.Path is not null);
@@ -247,7 +257,15 @@ public sealed class AdapterPathVerifier : IPathVerifier
             // TUN path.
             if (o.Verdict == PathVerdict.TunUp && o.TunAdapter is { Up: true } tun)
             {
-                var tunByController = o.Client == ProxyClient.ClashVergeRev ? c?.TunEnabled == true : o.Combination is TunCombination.SingBox or TunCombination.XrayWithSingBoxTun;
+                // Clash: the controller reports TUN on. v2rayN: its settings' combination puts the
+                // TUN on the controller's core. Custom: the controller reports TUN on, or reports
+                // nothing about TUN and the adapter is the one the user configured.
+                var tunByController = o.Client switch
+                {
+                    ProxyClient.ClashVergeRev => c?.TunEnabled == true,
+                    ProxyClient.Custom => c is not null && c.TunEnabled != false,
+                    _ => o.Combination is TunCombination.SingBox or TunCombination.XrayWithSingBoxTun,
+                };
                 if (proxied && tunByController)
                 {
                     var luid = indexToLuid(tun.IfIndex);
@@ -276,7 +294,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
                     notes.Add($"{name}: local proxy port(s) not permitted: the controller does not confirm proxy routing (mode {mode})");
                 }
             }
-            else if (c is null && (o.Client == ProxyClient.ClashVergeRev || SingBoxRoutes(o)))
+            else if (c is null && (o.Client is ProxyClient.ClashVergeRev or ProxyClient.Custom || SingBoxRoutes(o)))
             {
                 // The routing core has a controller but it did not answer: its mode is unknown.
                 notes.Add($"{name}: the routing core's controller did not answer: local proxy ports not permitted");
@@ -285,7 +303,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
             {
                 // Clash: the core that answered. v2rayN: its cores with a known path (Xray has
                 // no controller; its routing stays "not checked").
-                List<CoreProcess> verifiedCores = o.Client == ProxyClient.ClashVergeRev
+                List<CoreProcess> verifiedCores = o.Client is ProxyClient.ClashVergeRev or ProxyClient.Custom
                     ? [controllerCore!]
                     : o.Cores.Where(p => p.Path is not null).ToList();
                 var corePids = verifiedCores.Select(p => p.Pid).ToHashSet();

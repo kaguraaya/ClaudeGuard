@@ -100,10 +100,17 @@ public sealed class PathVerificationOptions
     public string Require { get; set; } = "Any";
 
     /// <summary>
-    /// Only these proxy clients may give a permit ("ClashVergeRev", "V2rayN"). Empty = any
+    /// Only these proxy clients may give a permit ("ClashVergeRev", "V2rayN", "Custom"). Empty = any
     /// supported client. With several clients running, the others are reported, never used.
     /// </summary>
     public List<string> Clients { get; set; } = [];
+
+    /// <summary>
+    /// Optional: one proxy core the built-in adapters do not know (another Mihomo GUI, an older
+    /// FlClash, a core started by hand). Off while <see cref="CustomCoreOptions.Executable"/> is
+    /// empty. Its paths get the same checks as the built-in clients (Adapters source only).
+    /// </summary>
+    public CustomCoreOptions CustomCore { get; set; } = new();
 
     /// <summary>Exact interface aliases (e.g. a TUN adapter's name) that count as a verified path while up.</summary>
     public List<string> TunInterfaceAliases { get; set; } = [];
@@ -113,6 +120,31 @@ public sealed class PathVerificationOptions
 
     /// <summary>Full paths of the proxy cores allowed to own <see cref="LoopbackProxyPorts"/>.</summary>
     public List<string> ProxyCoreExecutables { get; set; } = [];
+}
+
+/// <summary>
+/// A user-specified proxy core (v0.3, v4 §4). Positive evidence only: a process runs from
+/// exactly <see cref="Executable"/>; its Clash-compatible controller is reached at
+/// <see cref="Controller"/> and is served by that process (pipe server PID or loopback port
+/// owner); the controller says traffic goes through a proxy. Controllers that need a secret
+/// are not supported (secrets are never read).
+/// </summary>
+public sealed class CustomCoreOptions
+{
+    /// <summary>Shown in the status ("Custom core 'Name'").</summary>
+    public string Name { get; set; } = "Custom";
+
+    /// <summary>Full path of the core executable, e.g. C:\Program Files\SomeClient\mihomo.exe. Empty = off.</summary>
+    public string Executable { get; set; } = "";
+
+    /// <summary>"pipe:NAME" (a named pipe served by the core) or "127.0.0.1:PORT" (a loopback port owned only by the core).</summary>
+    public string Controller { get; set; } = "";
+
+    /// <summary>The core's TUN adapter alias, if the controller does not report it (Mihomo reports tun.device; sing-box does not).</summary>
+    public string? TunAdapter { get; set; }
+
+    /// <summary>Local proxy ports, if the controller does not report them; each must be owned only by the core.</summary>
+    public List<ushort> ProxyPorts { get; set; } = [];
 }
 
 public sealed class LoopbackSettings

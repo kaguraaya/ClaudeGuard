@@ -319,6 +319,17 @@ public class ControllerClassificationTests
             return Task.FromResult<(ControllerFact?, string?)>((Pipe, Pipe is null ? "none" : null));
         }
 
+        public ControllerFact? NamedPipe { get; init; }
+
+        public List<(string, IReadOnlySet<int>)> NamedPipeCalls { get; } = [];
+
+        public Task<(ControllerFact?, string?)> QueryPipeAsync(string pipeName, IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null)
+        {
+            NamedPipeCalls.Add((pipeName, corePids));
+            RuleRequests.Add(rules);
+            return Task.FromResult<(ControllerFact?, string?)>((NamedPipe, NamedPipe is null ? "none" : null));
+        }
+
         public Task<(ControllerFact?, string?)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct, RuleCheckRequest? rules = null)
         {
             LoopbackCalls.Add((corePid, port));

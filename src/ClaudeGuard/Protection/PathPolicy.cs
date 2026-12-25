@@ -26,7 +26,7 @@ public enum PathRequirement
 /// </summary>
 public sealed record PathPolicy(PathRequirement Require, IReadOnlySet<string>? Clients, IReadOnlyList<string> Problems)
 {
-    public static readonly string[] KnownClients = ["ClashVergeRev", "V2rayN"];
+    public static readonly string[] KnownClients = ["ClashVergeRev", "V2rayN", "Custom"];
 
     public static PathPolicy From(PathVerificationOptions options)
     {

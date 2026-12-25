@@ -65,6 +65,9 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
     "RuleCheck": "Off",                    // optional rule-level DIRECT check (below); use --rule-check to change it
     "Require": "Any",                      // approved network form: Any | Tun | LocalProxy (below)
     "Clients": [],                         // only these clients give permits, e.g. ["ClashVergeRev"]; empty = any supported
+    "CustomCore": {                        // optional: one other Mihomo / sing-box core (below); off while Executable is empty
+      "Name": "MyClient", "Executable": "", "Controller": "pipe:NAME or 127.0.0.1:PORT", "TunAdapter": null, "ProxyPorts": []
+    },
     // Used only with "Source": "Configured":
     "TunInterfaceAliases": [ "Mihomo" ],   // a TUN adapter that counts as the verified path while up
     "LoopbackProxyPorts": [ 7897 ],        // or a local proxy port...
@@ -85,8 +88,10 @@ the blocks; never closes Claude), `--panic-reset`.
 
 Read-only, no elevation needed: `--diagnose [--out report.json]` (Host-Safe report: changes
 nothing, sends nothing, starts nothing; IP addresses appear only as their class; CI
-verifies this on every run), `--observe-proxy` (what the proxy clients run, including
-what their local controllers report) and `--discover-claude` (which Claude executables
+verifies this on every run), `--observe-proxy` (what the proxy clients run, what their
+local controllers report, and what the service would permit now under your settings; try
+a custom core with `--custom-core <exe> --custom-controller <pipe:NAME|127.0.0.1:PORT>`
+before configuring it) and `--discover-claude` (which Claude executables
 discovery would protect and which folders it would watch).
 
 **Claude discovery (v0.2, on by default; `"Discovery": { "Enabled": false }` turns it off).** The service
@@ -146,6 +151,28 @@ off by default until the listeners of Claude Desktop and Claude Code have been c
 a real installation. CI proves the Block refuses connections and the loopback Permit lets
 them through; refusal of a real remote peer needs a second machine and is not yet tested.
 
+**Another proxy client (`CustomCore`, optional, off by default).** Another Mihomo GUI,
+an older FlClash, or a core you start yourself can be used without a dedicated adapter,
+if its core has a Clash-compatible controller without a secret. You give the core's full
+path and its controller: a named pipe (`pipe:NAME`) or a loopback port
+(`127.0.0.1:PORT`). The service then applies the same checks as for the built-in clients:
+
+- The core must be running from exactly that path.
+- The controller must be served by that process: the pipe's server process, or the only
+  owner of the port. An endpoint served by any other process is refused.
+- The controller must say traffic goes through a proxy; mode direct or a global DIRECT
+  selection means no permit.
+- Proxy ports must be owned only by that core.
+- TUN: the adapter the controller reports. For a core whose controller does not report
+  TUN (sing-box), the `TunAdapter` you set is used and the status says it is not
+  confirmed by the core.
+
+Without an answering controller nothing is permitted. LAN addresses, URLs and controllers
+that need a secret are not accepted. The CI runs this against real Mihomo (v1.16.0 to the
+latest) and sing-box (v1.8.0 to the latest) releases. `--observe-proxy` shows the decision
+before you configure anything. New FlClash versions with their own core (no Clash API),
+NekoBox and Throne are not covered.
+
 **Approved network form (`Require`, `Clients`; default: any verified path).** The
 verifier reports what it observed; this policy decides which observed paths may become
 permits, and it can only remove them.
@@ -155,7 +182,7 @@ permits, and it can only remove them.
   is still verified. There is no fall-back to the port.
 - `"Require": "LocalProxy"`: only a verified local proxy port gives a permit, for setups
   that never use TUN.
-- `"Clients": ["ClashVergeRev"]` (or `"V2rayN"`): when several proxy clients run, only the
+- `"Clients": ["ClashVergeRev"]` (or `"V2rayN"`, `"Custom"`): when several proxy clients run, only the
   listed ones give permits. The others are reported, never used.
 - An unknown value permits nothing, and the status says why.
 

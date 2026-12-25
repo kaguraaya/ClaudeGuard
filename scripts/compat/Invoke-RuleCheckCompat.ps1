@@ -250,6 +250,28 @@ try {
                     Check "$name attributed by local socket" ($f.BySocket -eq 3 -and $f.ByPath -eq 0) "byPath $($f.ByPath) bySocket $($f.BySocket)"
                 }
             }
+            if (-not $find) {
+                # User-specified core (Protection:Path:CustomCore) against the real core: permitted
+                # through its own controller, refused through an endpoint another process serves.
+                $customArgs = @("--observe-proxy", "--custom-core", $CoreExe, "--custom-port", "$MixedPort")
+                $customs = @(@{ label = "custom-loopback"; controller = "127.0.0.1:$ApiPort"; expect = $true })
+                if ($Kind -eq "mihomo" -and (Test-Path $Pipe)) { $customs += @{ label = "custom-pipe"; controller = "pipe:" + $Pipe.Substring('\\.\pipe\'.Length); expect = $true } }
+                $customs += @{ label = "custom-wrong-endpoint"; controller = "127.0.0.1:$TargetPort"; expect = $false }
+                foreach ($cc in $customs) {
+                    $raw = & $GuardExe @customArgs --custom-controller $cc.controller 2>&1 | Out-String
+                    Set-Content (Join-Path $Work "observe-$($cc.label).json") $raw
+                    try { $obs = $raw | ConvertFrom-Json } catch { $obs = $null }
+                    $notes = @($obs.decision.notes)
+                    $permitted = @($notes | Where-Object { $_ -like "Custom core 'command line': loopback port $MixedPort permitted*" }).Count -gt 0
+                    $m[$cc.label] = [ordered]@{ permitted = $permitted; paths = @($obs.decision.paths); problem = $obs.customCoreProblem; notes = @($notes | Where-Object { $_ -like "Custom core*" }) }
+                    if ($cc.expect) {
+                        Check "$($cc.label): proxy port permitted through the custom core's own controller" ($permitted -and (@($obs.decision.paths) -contains "loopback proxy port $MixedPort")) $raw
+                    }
+                    else {
+                        Check "$($cc.label): refused when the controller endpoint is another process's" (-not $permitted -and (@($notes | Where-Object { $_ -like "Custom core 'command line'*controller not available*" }).Count -gt 0)) $raw
+                    }
+                }
+            }
             if ($MeasureAllocations -and -not $find) {
                 foreach ($gen0 in @("400000", "")) {
                     $env:DOTNET_GCgen0size = $gen0

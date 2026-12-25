@@ -37,6 +37,17 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- User-specified core (`Protection:Path:CustomCore`): one Mihomo or sing-box core outside
+  Clash Verge Rev and v2rayN, such as another Mihomo GUI or an older FlClash. It is
+  identified by its exact executable path and its controller (a named pipe, or a loopback
+  port that the core owns), and it gets the same positive-evidence checks. A controller
+  that needs a secret, a LAN address or a URL is refused. `--observe-proxy` now prints the
+  decision under the current settings and can try a custom core from the command line.
+  The compat CI checks it against every Mihomo and sing-box version in the matrix, both
+  permitted and refused.
+- The controller's "needs a secret" answer (HTTP 401) is reported as such instead of as a
+  generic error.
+
 - Wake from sleep: the service re-checks at once instead of waiting for the first network
   event or the evidence timer. Suspend and wake are logged, and wakes are counted in the
   heartbeat, so `--log-summary` tells a sleep from a stalled service. The CI lifecycle test

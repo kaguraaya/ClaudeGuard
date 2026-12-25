@@ -12,7 +12,7 @@ namespace ClaudeGuard.Adapters;
 // "Adapters".
 
 [JsonConverter(typeof(JsonStringEnumConverter<ProxyClient>))]
-public enum ProxyClient { ClashVergeRev, V2rayN }
+public enum ProxyClient { ClashVergeRev, V2rayN, Custom }
 
 /// <summary>Which core runs the TUN, as observed.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<TunCombination>))]
@@ -30,6 +30,8 @@ public enum TunCombination
     XrayTun,
     /// <summary>The cores running do not match any known combination.</summary>
     Unknown,
+    /// <summary>The user-specified core's TUN (Protection:Path:CustomCore).</summary>
+    Custom,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PathVerdict>))]
@@ -101,6 +103,16 @@ public sealed record ProxyObservation(
 
     /// <summary>After this time the observation must be taken again before it may justify a permit.</summary>
     public DateTime? ExpiresUtc { get; init; }
+
+    /// <summary>The client's name in notes (set for the user-specified core).</summary>
+    public string? Label { get; init; }
+
+    public string DisplayName => Label ?? Client switch
+    {
+        ProxyClient.ClashVergeRev => "Clash Verge Rev",
+        ProxyClient.V2rayN => "v2rayN",
+        _ => "Custom core",
+    };
 }
 
 /// <summary>Read-only system facts the classifiers work from; injectable for tests.</summary>
@@ -114,10 +126,17 @@ public sealed record SystemSnapshot(IReadOnlyList<CoreProcess> Processes, IReadO
     };
 
     /// <summary>Only processes with the fixed names above are opened; nothing else is touched.</summary>
-    public static SystemSnapshot Take()
+    public static SystemSnapshot Take() => Take(null);
+
+    /// <summary>
+    /// As <see cref="Take()"/>, plus one more executable name (the user-specified core's,
+    /// without .exe); still only processes with these exact names are opened.
+    /// </summary>
+    public static SystemSnapshot Take(string? extraName)
     {
         var processes = new List<CoreProcess>();
-        var found = ClaudeGuard.Wfp.Loopback.SystemTables.FindProcesses(name => InterestingLookup.Contains(name));
+        var found = ClaudeGuard.Wfp.Loopback.SystemTables.FindProcesses(name =>
+            InterestingLookup.Contains(name) || (extraName is not null && name.Equals(extraName, StringComparison.OrdinalIgnoreCase)));
         if (found is null)
         {
             // Snapshot API failed (or not Windows): the framework's enumeration, same facts.
@@ -126,7 +145,7 @@ public sealed record SystemSnapshot(IReadOnlyList<CoreProcess> Processes, IReadO
             {
                 using (p)
                 {
-                    if (InterestingNames.Contains(p.ProcessName))
+                    if (InterestingNames.Contains(p.ProcessName) || (extraName is not null && p.ProcessName.Equals(extraName, StringComparison.OrdinalIgnoreCase)))
                     {
                         found.Add((p.Id, p.ProcessName));
                     }

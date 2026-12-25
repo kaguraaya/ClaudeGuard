@@ -22,13 +22,51 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
     // Read-only: what the proxy clients actually run, including their local controllers
     // (GET requests on Clash Verge Rev's named pipe and on v2rayN's sing-box API port).
     // Does not change protection.
+    // With the shipped settings (appsettings.json Protection:Path, including CustomCore and the
+    // network policy) it also shows what would be permitted now. A custom core can be tried
+    // before it is configured: --custom-core <exe> --custom-controller pipe:NAME|127.0.0.1:PORT
+    // [--custom-tun <alias>] [--custom-port <port>]. The rule check is not run here.
+    var pathOptions = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: true)
+        .Build()
+        .GetSection("Protection:Path").Get<PathVerificationOptions>() ?? new PathVerificationOptions();
+    string? Arg(string name) => args.SkipWhile(a => !string.Equals(a, name, StringComparison.OrdinalIgnoreCase)).Skip(1).FirstOrDefault();
+    if (Arg("--custom-core") is { } customExe)
+    {
+        pathOptions.CustomCore = new CustomCoreOptions
+        {
+            Name = "command line",
+            Executable = customExe,
+            Controller = Arg("--custom-controller") ?? "",
+            TunAdapter = Arg("--custom-tun"),
+            ProxyPorts = ushort.TryParse(Arg("--custom-port"), out var customPort) ? [customPort] : [],
+        };
+    }
+
+    var (customSpec, customProblem) = ClaudeGuard.Adapters.CustomCoreSpec.From(pathOptions.CustomCore);
     var observations = await ClaudeGuard.Adapters.ProxyObserver.ObserveAsync(
-        ClaudeGuard.Adapters.SystemSnapshot.Take(), new ClaudeGuard.Adapters.ControllerProbe(),
-        ClaudeGuard.Adapters.V2rayNClassifier.ReadSettingsFor, CancellationToken.None);
+        ClaudeGuard.Adapters.SystemSnapshot.Take(customSpec?.ProcessName), new ClaudeGuard.Adapters.ControllerProbe(),
+        ClaudeGuard.Adapters.V2rayNClassifier.ReadSettingsFor, CancellationToken.None, null, customSpec);
+    var decisionVerifier = new ClaudeGuard.Adapters.SelectingPathVerifier(
+        () => pathOptions,
+        new ConfiguredPathVerifier(() => pathOptions),
+        new ClaudeGuard.Adapters.AdapterPathVerifier(() => pathOptions, ruleCheckOverride: () => ("Off", null)));
+    var decision = await decisionVerifier.VerifyAsync(CancellationToken.None);
+    var decisionStatus = new ProtectionStatus(DateTime.UtcNow, decision.HasPath ? ProtectionState.PathPermitted : ProtectionState.Blocked, "observe", 0, decision, null, []);
     Console.WriteLine(JsonSerializer.Serialize(new
     {
         observations,
-        note = "Read-only. Used for permits when Protection:Path:Source is \"Adapters\" (the default).",
+        customCoreProblem = customProblem,
+        decision = new
+        {
+            policy = PathPolicy.From(pathOptions).Describe(),
+            paths = decision.Paths.Select(ProtectionFiles.Describe).ToList(),
+            blockCause = BlockCause.Of(decisionStatus),
+            withheld = decision.Withheld,
+            notes = decision.Notes,
+        },
+        note = "Read-only; changes nothing. The decision is what the service would permit now (rule check not run).",
     }, new JsonSerializerOptions { WriteIndented = true, IncludeFields = true }));
     return 0;
 }

@@ -161,6 +161,9 @@ public interface IControllerProbe
     /// <summary>Mihomo over its named pipe (no secret involved), accepted only if the pipe's server process is one of <paramref name="corePids"/>.</summary>
     Task<(ControllerFact? Fact, string? Problem)> QueryMihomoPipeAsync(IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null);
 
+    /// <summary>A Clash API on one named pipe (the user-specified core), accepted only if the pipe's server process is one of <paramref name="corePids"/>.</summary>
+    Task<(ControllerFact? Fact, string? Problem)> QueryPipeAsync(string pipeName, IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null);
+
     /// <summary>A Clash API on one loopback port, accepted only while the port is owned by <paramref name="corePid"/>.</summary>
     Task<(ControllerFact? Fact, string? Problem)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct, RuleCheckRequest? rules = null);
 }
@@ -212,30 +215,7 @@ public sealed class ControllerProbe : IControllerProbe
         var problems = new List<string>();
         foreach (var name in names)
         {
-            var serverPid = 0;
-            using var http = Client(async (_, token) =>
-            {
-                var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-                try
-                {
-                    await pipe.ConnectAsync((int)Timeout.TotalMilliseconds, token).ConfigureAwait(false);
-                    var pid = _pipeServerPid(pipe.SafePipeHandle.DangerousGetHandle());
-                    if (pid is null || !corePids.Contains(pid.Value))
-                    {
-                        throw new UnauthorizedAccessException($"pipe server (pid {pid?.ToString() ?? "unknown"}) is not a running Mihomo core");
-                    }
-
-                    serverPid = pid.Value;
-                    return pipe;
-                }
-                catch
-                {
-                    await pipe.DisposeAsync().ConfigureAwait(false);
-                    throw;
-                }
-            });
-
-            var (fact, problem) = await QueryAsync(http, "mihomo-pipe", name, () => serverPid, rules, ct).ConfigureAwait(false);
+            var (fact, problem) = await QueryOnePipeAsync(name, "mihomo-pipe", corePids, rules, ct).ConfigureAwait(false);
             if (fact is not null)
             {
                 return (fact, null);
@@ -245,6 +225,51 @@ public sealed class ControllerProbe : IControllerProbe
         }
 
         return (null, string.Join("; ", problems));
+    }
+
+    public async Task<(ControllerFact? Fact, string? Problem)> QueryPipeAsync(string pipeName, IReadOnlySet<int> corePids, CancellationToken ct, RuleCheckRequest? rules = null)
+    {
+        try
+        {
+            if (!_pipeNames().Any(n => n.Equals(pipeName, StringComparison.OrdinalIgnoreCase)))
+            {
+                return (null, $"pipe '{pipeName}' not found");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, $"pipe list not readable ({ex.GetType().Name})");
+        }
+
+        return await QueryOnePipeAsync(pipeName, "custom-pipe", corePids, rules, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(ControllerFact? Fact, string? Problem)> QueryOnePipeAsync(string name, string kind, IReadOnlySet<int> corePids, RuleCheckRequest? rules, CancellationToken ct)
+    {
+        var serverPid = 0;
+        using var http = Client(async (_, token) =>
+        {
+            var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            try
+            {
+                await pipe.ConnectAsync((int)Timeout.TotalMilliseconds, token).ConfigureAwait(false);
+                var pid = _pipeServerPid(pipe.SafePipeHandle.DangerousGetHandle());
+                if (pid is null || !corePids.Contains(pid.Value))
+                {
+                    throw new UnauthorizedAccessException($"pipe server (pid {pid?.ToString() ?? "unknown"}) is not a running {(kind == "mihomo-pipe" ? "Mihomo core" : "configured core")}");
+                }
+
+                serverPid = pid.Value;
+                return pipe;
+            }
+            catch
+            {
+                await pipe.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        });
+
+        return await QueryAsync(http, kind, name, () => serverPid, rules, ct).ConfigureAwait(false);
     }
 
     public async Task<(ControllerFact? Fact, string? Problem)> QueryLoopbackApiAsync(int corePid, ushort port, CancellationToken ct, RuleCheckRequest? rules = null)
@@ -318,6 +343,11 @@ public sealed class ControllerProbe : IControllerProbe
         catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or UnauthorizedAccessException or TimeoutException)
         {
             var denied = ex as UnauthorizedAccessException ?? ex.InnerException as UnauthorizedAccessException ?? ex.InnerException?.InnerException as UnauthorizedAccessException;
+            if (denied is null && ex is HttpRequestException && ex.Message.Contains("HTTP 401", StringComparison.Ordinal))
+            {
+                return (null, "the controller requires a secret: not supported (ClaudeGuard never reads secrets)");
+            }
+
             return (null, denied?.Message ?? ex.GetType().Name);
         }
     }
