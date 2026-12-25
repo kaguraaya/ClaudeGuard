@@ -83,7 +83,8 @@ jobs:
           $setup = "ClaudeGuardSetup-$env:VERSION.exe"
           Copy-Item installer/Output/ClaudeGuardSetup.exe (Join-Path release $setup)
           $info = (Get-Item (Join-Path release $setup)).VersionInfo
-          if ($info.ProductVersion -ne $env:VERSION) { throw "Installer product version '$($info.ProductVersion)' is not $env:VERSION" }
+          $product = "$($info.ProductVersion)".Trim().TrimEnd([char]0).Trim()   # Inno pads the version string
+          if ($product -ne $env:VERSION) { throw "Installer product version '$product' is not $env:VERSION" }
           $sums = Get-ChildItem release -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
           $sums | Set-Content release/SHA256SUMS.txt -Encoding ascii
           $tag = "v$env:VERSION"
