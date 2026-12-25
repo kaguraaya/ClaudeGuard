@@ -49,4 +49,8 @@
     <ProjectReference Include="..\ClaudeGuard\ClaudeGuard.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ClaudeGuard.Tray.Tests" />
+  </ItemGroup>
+
 </Project>

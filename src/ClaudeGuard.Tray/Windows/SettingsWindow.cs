@@ -132,9 +132,11 @@ public sealed class SettingsWindow : Window
         return grid;
     }
 
-    private async Task ReloadAsync(bool firstChoice = false)
+    private async Task ReloadAsync(bool firstChoice = false) => ShowPolled(await _poll(), firstChoice);
+
+    /// <summary>Fills the window from one poll (also used by the offscreen rendering test).</summary>
+    internal void ShowPolled(PolledStatus polled, bool firstChoice)
     {
-        var polled = await _poll();
         _current = polled.Settings;
         if (_current is null)
         {
