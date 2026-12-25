@@ -35,7 +35,7 @@ public sealed class SettingsWindow : Window
     private readonly TextBox _coreController = new() { ToolTip = "pipe:NAME or 127.0.0.1:PORT (no LAN address, no secret)" };
     private readonly TextBox _coreTun = new() { ToolTip = "Optional: the TUN adapter alias, if the core does not report it" };
     private readonly TextBox _corePorts = new() { ToolTip = "Optional: proxy ports, comma separated, if the core does not report them" };
-    private readonly TextBlock _heartbeat = new();
+    private readonly TextBlock _heartbeat = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _privacy = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _source = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _result = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
