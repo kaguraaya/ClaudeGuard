@@ -249,8 +249,8 @@ try {
     Check "observe: the persistent blocks stay installed" ($s.enforcement.allAppsBlocked -eq $true) ($s.enforcement | ConvertTo-Json -Depth 4 -Compress)
     $o = Probe "127.0.0.1" $other.Port 1500
     Check "observe: protected app reaches a port Strict would block" $o.ok $o
-    $acl = Get-Acl $observeFile
-    Check "observe: observe.json is owned by Administrators/SYSTEM" ($acl.Owner -match "Administrators|SYSTEM") $acl.Owner
+    $owner = if (Test-Path $observeFile) { (Get-Acl $observeFile).Owner } else { "(no file)" }
+    Check "observe: observe.json is owned by Administrators/SYSTEM" ($owner -match "Administrators|SYSTEM") $owner
     & $Exe --control hold | Out-Null
     $heldObs = Wait-Until { $s = Read-Status; $s -and $s.blockCause -eq "held" -and $s.enforcement.permits -eq 0 } 10
     $o = Probe "127.0.0.1" $other.Port 1000

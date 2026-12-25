@@ -36,7 +36,16 @@ public static class ControlProtocol
 }
 
 /// <summary>Who sent a request, as the pipe server determined it (not as the client claims).</summary>
-public sealed record ControlCaller(bool IsAdministrator, string? User, int ProcessId);
+public sealed record ControlCaller(bool IsAdministrator, string? User, int ProcessId)
+{
+    /// <summary>Why the caller could not be identified, if it could not (shown in a refusal).</summary>
+    public string? Problem { get; init; }
+
+    /// <summary>"PC\user, not an elevated administrator" or the identification problem, for a refusal.</summary>
+    public string Describe() => Problem is not null
+        ? $"the caller could not be identified ({Problem})"
+        : $"caller {User ?? "?"} is not an elevated administrator";
+}
 
 /// <summary>Turns one request into one response. No I/O of its own: the actions are given.</summary>
 public sealed class ControlHandler(
@@ -100,7 +109,7 @@ public sealed class ControlHandler(
             {
                 if (!caller.IsAdministrator)
                 {
-                    return Error("denied", "changing the rule check needs an elevated administrator");
+                    return Error("denied", $"changing the rule check needs an elevated administrator; {caller.Describe()}");
                 }
 
                 RuleCheckMode parsed;
@@ -135,7 +144,7 @@ public sealed class ControlHandler(
             {
                 if (!caller.IsAdministrator)
                 {
-                    return Error("denied", "lifting a rule-check block needs an elevated administrator");
+                    return Error("denied", $"lifting a rule-check block needs an elevated administrator; {caller.Describe()}");
                 }
 
                 try
@@ -190,7 +199,7 @@ public sealed class ControlHandler(
                     // Starting lowers protection: elevated administrators only, after the risk notice.
                     if (!caller.IsAdministrator)
                     {
-                        return Error("denied", "starting observe mode needs an elevated administrator");
+                        return Error("denied", $"starting observe mode needs an elevated administrator; {caller.Describe()}");
                     }
 
                     if (!ClaudeGuard.Protection.ObserveMode.TryParseHours(mode, out var h))

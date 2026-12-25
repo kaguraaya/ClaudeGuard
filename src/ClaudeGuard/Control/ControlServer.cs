@@ -198,6 +198,7 @@ public sealed class ControlServer : IDisposable
         var pid = GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var p) ? (int)p : 0;
         var admin = false;
         string? user = null;
+        string? problem = null;
         try
         {
             pipe.RunAsClient(() =>
@@ -207,12 +208,13 @@ public sealed class ControlServer : IDisposable
                 user = identity.Name;
             });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
         {
             // Cannot identify the caller (anonymous level): treated as not an administrator.
+            problem = $"{ex.GetType().Name}: {ex.Message}";
         }
 
-        return new ControlCaller(admin, user, pid);
+        return new ControlCaller(admin, user, pid) { Problem = problem };
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
