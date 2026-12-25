@@ -237,8 +237,11 @@ try {
     Check "release: hold file removed" (-not (Test-Path (Join-Path $env:ProgramData "ClaudeGuard\hold.json")))
 
     # --- Approved networks, step 1 (WP-F): local addresses only, no external request ---
-    $nic = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq "Up" } | Select-Object -First 1
-    $nicIp = $nic.IPv4Address | Select-Object -First 1
+    # The runner's own subnet: the interface of the lowest-metric IPv4 default route. (Not
+    # Get-NetIPConfiguration: it throws on some runners when an interface maps to several adapters.)
+    $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix "0.0.0.0/0" -ErrorAction Stop | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+    $nicIp = Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $route.InterfaceIndex -ErrorAction Stop | Where-Object { $_.PrefixOrigin -ne "WellKnown" } | Select-Object -First 1
+    Check "approved networks: the runner's subnet was found" ($null -ne $nicIp) ($route | Out-String)
     $subnet = [System.Net.IPNetwork]::new([System.Net.IPAddress]::Parse($nicIp.IPAddress), [int]$nicIp.PrefixLength)
     $subnet = [System.Net.IPNetwork]::Parse(("{0}/{1}" -f $subnet.BaseAddress, $subnet.PrefixLength))
     $out = (& $Exe --settings set local-networks=203.0.113.0/24 --yes) -join "`n"
