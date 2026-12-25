@@ -72,7 +72,18 @@ public sealed class ProtectionWorker : BackgroundService
                 : "No protected applications configured (Protection:ProtectedApps). Nothing is enforced.");
         }
 
-        _logger.LogInformation("WFP backend starting; {Count} protected app(s)", registry.Current.Count);
+        var startedUtc = DateTime.UtcNow;
+        _logger.LogInformation(
+            "WFP backend starting; {Count} protected app(s); version {Version}; Windows {Os}; {Cpus} logical CPU(s); TTL {Ttl} s; rule check {RuleCheck}; loopback {Loopback}; inbound blocking {Inbound}; heartbeat every {Heartbeat} min",
+            registry.Current.Count,
+            typeof(ProtectionWorker).Assembly.GetName().Version,
+            Environment.OSVersion.Version,
+            Environment.ProcessorCount,
+            options.Path.EvidenceTtlSeconds,
+            UserSettings.RuleCheck(out _) ?? options.Path.RuleCheck,
+            options.Loopback.Mode,
+            options.BlockInbound,
+            options.HeartbeatMinutes);
 
         using var enforcement = WfpEnforcement.Open(_keys);
         enforcement.BlockInbound = options.BlockInbound;
@@ -169,8 +180,16 @@ public sealed class ProtectionWorker : BackgroundService
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Clamp(options.WatchdogSeconds, 10, 3600)));
+            var nextHeartbeat = DateTime.UtcNow;
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
+                var heartbeatMinutes = Math.Clamp(_options.CurrentValue.HeartbeatMinutes, 0, 1440);
+                if (heartbeatMinutes > 0 && DateTime.UtcNow >= nextHeartbeat)
+                {
+                    LogHeartbeat(startedUtc);
+                    nextHeartbeat = DateTime.UtcNow.AddMinutes(heartbeatMinutes);
+                }
+
                 if (monitor is not null)
                 {
                     await monitor.ScanAsync("watchdog").ConfigureAwait(false);
@@ -194,6 +213,7 @@ public sealed class ProtectionWorker : BackgroundService
             var journal = ProtectionFiles.ReadJournal();
             journal.LastCleanStopUtc = DateTime.UtcNow;
             ProtectionFiles.WriteJournal(journal);
+            LogHeartbeat(startedUtc);
             _logger.LogInformation("WFP backend stopping: permits are released with the dynamic session, blocks stay in force");
         }
     }
@@ -287,10 +307,22 @@ public sealed class ProtectionWorker : BackgroundService
     {
         // Adapter evidence is re-verified every few seconds; an unchanged outcome is written
         // and logged at most once a minute (status file freshness), changes at once.
+        RunLog.CountCheck();
         var key = $"{status.State}|{status.Evidence.Fingerprint}|{string.Join(";", status.Evidence.Notes)}|{string.Join(";", status.Problems)}";
         if (key == _lastPublished && status.Utc - _lastPublishedUtc < TimeSpan.FromSeconds(55))
         {
             return;
+        }
+
+        // The file is refreshed once a minute; the log records changes of state, path set or
+        // problems only (not of notes such as connection counts): long-run log volume.
+        var logKey = $"{status.State}|{status.Evidence.Fingerprint}|{status.Reason}|{string.Join(";", status.Problems)}";
+        var changed = logKey != _lastLogged;
+        _lastLogged = logKey;
+        if (changed && status.State != _lastState)
+        {
+            RunLog.CountStateChange(status.State == ProtectionState.Fault);
+            _lastState = status.State;
         }
 
         _lastPublished = key;
@@ -314,13 +346,33 @@ public sealed class ProtectionWorker : BackgroundService
             _logger.LogWarning(ex, "Writing the status file failed");
         }
 
+        if (!changed)
+        {
+            return;
+        }
+
         if (status.State == ProtectionState.Fault)
         {
             _logger.LogWarning("Protection fault: {Reason}; problems: {Problems}", status.Reason, string.Join("; ", status.Problems));
         }
         else
         {
-            _logger.LogInformation("Protection state {State} (generation {Generation}): {Reason}", status.State, status.Generation, status.Reason);
+            _logger.LogInformation("Protection state {State} (generation {Generation}): {Reason}; paths: {Paths}", status.State, status.Generation, status.Reason, status.Evidence.Paths.Count);
+        }
+    }
+
+    private ProtectionState? _lastState;
+    private string _lastLogged = string.Empty;
+
+    private void LogHeartbeat(DateTime startedUtc)
+    {
+        try
+        {
+            _logger.LogInformation("Heartbeat v=1 {Fields:l}", RunLog.Heartbeat(_latest?.Status, startedUtc, ProtectionFiles.LogDirectory));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            _logger.LogDebug(ex, "Heartbeat skipped");
         }
     }
 }

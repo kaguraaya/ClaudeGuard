@@ -70,6 +70,7 @@ Configuration (`appsettings.json` next to `ClaudeGuard.exe`, read at service sta
   },
   "BlockInbound": false,                   // also refuse inbound connections except loopback (below)
   "ControlPipe": true,                     // local control pipe for the tray and CLI (below)
+  "HeartbeatMinutes": 15,                  // long-run log: resource heartbeat line (0 = off)
   "StabilityWindowMs": 1500,
   "WatchdogSeconds": 60,
   "Loopback": { "Mode": "Strict", "AllowedPorts": [], "AllowedPrograms": [] }
@@ -194,6 +195,14 @@ cost grows with the number of open connections the core reports. In a one-hour s
 with a real Mihomo TUN, measured before the allocation work above, turning on Block cost
 0.08–0.13 percentage points of one core and about 2 MB of memory. It had no effect on
 recovery times, and it never blocked the correctly proxied test app (0 DIRECT, 0 unknown).
+
+**Long-run log (v0.3).** The service log (`%ProgramData%\ClaudeGuard\logs`) records state
+changes, not repeats. Every 15 minutes it adds one heartbeat line with the service's own
+CPU time, memory, handles, threads and GC figures. Files roll daily or at 2 MB, with at most
+31 kept, and the Windows Event Log gets warnings only. To check a long run for growth,
+`ClaudeGuard.exe --log-summary` prints, from the heartbeats, the CPU share,
+first/max/last/slope for memory, handles and threads, and any restarts or sleep gaps. It
+is read-only and needs no test tools.
 
 **Control pipe (v0.3, `"ControlPipe": true`).** The tray and the command line talk to
 the running service over a local named pipe, `\\.\pipe\ClaudeGuard.Control.v1`. Any

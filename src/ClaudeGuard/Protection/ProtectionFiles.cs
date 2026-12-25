@@ -15,6 +15,9 @@ public static class ProtectionFiles
     public static string Directory { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ClaudeGuard");
 
+    /// <summary>The service log folder (Serilog files guardian-*.log).</summary>
+    public static string LogDirectory => Path.Combine(Directory, "logs");
+
     public static string StatusPath => Path.Combine(Directory, "protection-status.json");
 
     public static string JournalPath => Path.Combine(Directory, "journal.json");

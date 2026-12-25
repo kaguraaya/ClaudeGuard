@@ -445,6 +445,22 @@ rules:
     }
     $result.churn.recovery = $byFault
     $result.serviceRestarts = @(@($idle) + @($churn) | ForEach-Object { $_.pid } | Select-Object -Unique).Count - 1
+
+    # Long-run log: the service's own heartbeat lines must be there and readable by
+    # --log-summary (one every HeartbeatMinutes; shipped 15).
+    $heartbeat = [int]$settings.Protection.HeartbeatMinutes
+    if ($heartbeat -le 0) { $heartbeat = 15 }
+    $summaryText = (& $GuardExe --log-summary $LogDir 2>&1) -join "`n"
+    $summaryText | Set-Content (Join-Path $OutDir "log-summary-ttl$TtlSeconds.txt") -Encoding utf8
+    $beats = if ($summaryText -match 'Heartbeats: (\d+)') { [int]$Matches[1] } else { 0 }
+    $expected = [math]::Floor(($IdleMinutes + $ChurnMinutes) / $heartbeat)
+    $result.log = [ordered]@{
+        heartbeatMinutes = $heartbeat; heartbeats = $beats; expectedAtLeast = $expected
+        bytes = [long]((Get-ChildItem $LogDir -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum)
+        eventLogEntries = @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "ClaudeGuard" } -ErrorAction SilentlyContinue).Count
+    }
+    Log ("log: " + ($result.log | ConvertTo-Json -Compress))
+    if ($beats -lt $expected) { $failures.Add("heartbeat lines: $beats, expected at least $expected (--log-summary output in log-summary-ttl$TtlSeconds.txt)") }
 }
 catch {
     $failures.Add("script error: $_ at $($_.InvocationInfo.PositionMessage)")

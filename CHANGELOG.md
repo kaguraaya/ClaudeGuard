@@ -33,6 +33,13 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Long-run log: the service log records changes only (an unchanged state used to be
+  logged, and sent to the Event Log, about once a minute). It adds a resource heartbeat
+  every `Protection:HeartbeatMinutes` (15). Files roll daily or at 2 MB, with at most 31
+  kept, and the Event Log gets warnings only. `--log-summary` turns the heartbeats into CPU
+  share, growth slopes and restart/sleep gaps. The soak test checks the heartbeats and
+  records the log size and Event Log entries.
+
 - Optional inbound blocking (`Protection:BlockInbound`, off by default): persistent Block
   at ALE_AUTH_RECV_ACCEPT (IPv4/IPv6) per protected app plus a persistent loopback-only
   Permit; reported per app in `--status` (`inboundBlocked`), repaired like the outbound

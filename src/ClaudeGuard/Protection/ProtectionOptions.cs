@@ -50,6 +50,13 @@ public sealed class ProtectionOptions
     /// </summary>
     public bool ControlPipe { get; set; } = true;
 
+    /// <summary>
+    /// Long-run log: one "Heartbeat" line with the service's own CPU, memory, handles,
+    /// threads, GC and log size every this many minutes (0 = off). Read back with
+    /// <c>ClaudeGuard.exe --log-summary</c>.
+    /// </summary>
+    public int HeartbeatMinutes { get; set; } = 15;
+
     public LoopbackSettings Loopback { get; set; } = new();
 
     public bool UsesLegacyBackend => string.Equals(Backend, "Legacy", StringComparison.OrdinalIgnoreCase);

@@ -94,10 +94,15 @@ Directory.CreateDirectory(logDirectory);
 var loggerConfig = new LoggerConfiguration()
     .MinimumLevel.Information()
     .Enrich.FromLogContext()
+    // Long-run bounds (v0.3): a new file each day or at 2 MB, at most 31 files (62 MB worst
+    // case; a normal day is a few KB: state changes and a heartbeat every 15 min). Unbuffered,
+    // so the last lines before a crash are on disk.
     .WriteTo.File(
         Path.Combine(logDirectory, "guardian-.log"),
         rollingInterval: RollingInterval.Day,
-        retainedFileCountLimit: 30,
+        fileSizeLimitBytes: 2 * 1024 * 1024,
+        rollOnFileSizeLimit: true,
+        retainedFileCountLimit: 31,
         restrictedToMinimumLevel: LogEventLevel.Information);
 
 try
@@ -109,7 +114,8 @@ try
     loggerConfig = loggerConfig.WriteTo.EventLog(
         "ClaudeGuard",
         manageEventSource: true,
-        restrictedToMinimumLevel: LogEventLevel.Information);
+        // Warnings and errors only: routine state changes and heartbeats stay in the file.
+        restrictedToMinimumLevel: LogEventLevel.Warning);
 }
 catch (Exception ex)
 {
@@ -132,6 +138,12 @@ Log.Logger = loggerConfig.CreateLogger();
 if (args.Contains("--status", StringComparer.OrdinalIgnoreCase))
 {
     return RunStatus();
+}
+
+var logSummaryIndex = Array.FindIndex(args, a => string.Equals(a, "--log-summary", StringComparison.OrdinalIgnoreCase));
+if (logSummaryIndex >= 0)
+{
+    return RunLogSummary(logSummaryIndex + 1 < args.Length && !args[logSummaryIndex + 1].StartsWith("--", StringComparison.Ordinal) ? args[logSummaryIndex + 1] : ProtectionFiles.LogDirectory);
 }
 
 if (args.Contains("--uninstall-wfp", StringComparer.OrdinalIgnoreCase))
@@ -305,6 +317,45 @@ static int RunStatus()
         Console.Error.WriteLine("Access denied: run as Administrator to query the WFP state.");
         return 5;
     }
+}
+
+static int RunLogSummary(string folder)
+{
+    // Read-only: parses the heartbeat lines of the service log (the service keeps its
+    // current file open, so it is read with sharing).
+    if (!Directory.Exists(folder))
+    {
+        Console.Error.WriteLine($"No log folder: {folder}");
+        return 1;
+    }
+
+    var lines = new List<string>();
+    foreach (var file in new DirectoryInfo(folder).EnumerateFiles("guardian-*.log").OrderBy(f => f.Name, StringComparer.Ordinal))
+    {
+        try
+        {
+            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Contains(RunLog.Marker, StringComparison.Ordinal))
+                {
+                    lines.Add(line);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Skipped {file.Name}: {ex.Message}");
+        }
+    }
+
+    var samples = RunLog.Parse(lines);
+    var gaps = samples.OrderBy(s => s.At).Zip(samples.OrderBy(s => s.At).Skip(1), (a, b) => (b.At - a.At).TotalMinutes).Where(m => m > 0).Order().ToList();
+    var interval = TimeSpan.FromMinutes(gaps.Count > 0 ? gaps[gaps.Count / 2] : 15);
+    Console.WriteLine($"Log folder: {folder}");
+    Console.WriteLine(RunLog.Summarize(samples, interval));
+    return samples.Count >= 2 ? 0 : 2;
 }
 
 static int RunUninstallWfp()

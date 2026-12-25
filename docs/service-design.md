@@ -61,7 +61,32 @@ TTL.
 - `rule-check-retry`: marker whose time releases a rule-check block (`--rule-check retry`).
 - `journal.json`: apps blocked at the last start, so an app removed from the configuration
   is unblocked at the next start; last start / clean stop times.
-- `status.json`: compatibility snapshot for the inherited tray (until it is rewritten).
+- `status.json`: compatibility snapshot for the inherited tray windows. The v0.3 tray reads
+  the control pipe, or `protection-status.json` when no pipe answers.
+- `logs\guardian-YYYYMMDD.log`: the service log (below).
+
+## Service log (long runs)
+
+- **What is written.** The start line gives the version, Windows build, logical CPUs and
+  the effective settings (TTL, rule check, loopback mode, inbound blocking). After that the
+  log records changes of state, path set, reason or problems, but not changing notes such as
+  connection counts; app registrations; control-pipe changes; warnings; and the stop.
+- **Heartbeat.** Every `Protection:HeartbeatMinutes` (default 15; 0 = off), and once at
+  stop, one `Heartbeat v=1` line records the service's uptime, state, generation, the
+  counters (checks, state changes, faults), CPU time, private bytes, working set, handles,
+  threads, GC heap and committed memory, allocated bytes, GC counts and the log folder size.
+  It holds numbers and the state name only.
+- **Bounds.** A new file each day or at 2 MB, at most 31 files (62 MB worst case; a normal
+  day is a few KB). The file is not buffered, so the lines before a crash are kept. The
+  Windows Event Log receives warnings and errors only.
+- **Reading it back.** `ClaudeGuard.exe --log-summary [folder]` is read-only. It reports
+  the span, service restarts and gaps (sleep, or service not running), CPU as a share of
+  one core, the allocation rate, check and fault counts, and first/max/last/slope per hour
+  for memory, handles, threads, GC and log size. A slope near 0 over many hours means no
+  growth.
+- **Privacy.** The log holds no proxy configuration, credentials, hosts or connection
+  contents. Paths of the protected Claude executables appear at registration; they include
+  the Windows user folder name.
 
 ## Control pipe (`Protection:ControlPipe`, default on)
 

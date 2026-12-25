@@ -25,6 +25,7 @@ foreach ($f in Get-ChildItem $InDir -Filter "soak-ttl*.json" -ErrorAction Silent
         $a = $r.churn.audit; $t = $r.churn.appTraffic
         $md.Add("Protected app during churn: $($t.attempts) attempts, $($t.ok) through the TUN, errors $($t.errors | ConvertTo-Json -Compress). Audit: $($a.viaTun) via TUN, $($a.blocked) blocked, **$($a.direct) direct**; core egress while in mode direct: $($a.coreDirect).")
     }
+    if ($r.log) { $md.Add("Service log: $($r.log.heartbeats) heartbeat line(s) (expected at least $($r.log.expectedAtLeast), every $($r.log.heartbeatMinutes) min), $($r.log.bytes) bytes, $($r.log.eventLogEntries) Event Log entries.") }
     $md.Add("Start to ready: $($r.startToReadyMs) ms. Service restarts: $($r.serviceRestarts). Failures: $(if ($r.failures.Count) { $r.failures -join '; ' } else { 'none' }).")
     $md.Add("")
 }
