@@ -271,6 +271,16 @@ one count of DNS servers per interface (re-read when adapters change, or every 5
 The status has it under `dns`. Leak behaviour on a real machine is not measured yet (VM
 stage).
 
+**Privacy check (v0.3, read-only).** Running `ClaudeGuard.exe --privacy-check [--json]` as
+yourself shows whether Claude Code's documented telemetry switches are set, and where. The
+switches are `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. It looks in your process, user and machine
+environment, and in the `env` object of `~/.claude/settings.json` (or
+`%CLAUDE_CONFIG_DIR%`). It reads only those three names, never their values, and no other
+key; that file can hold gateway tokens. It changes nothing and only explains how to turn
+them off. The service never runs it. Project and managed settings are not read. Claude
+Desktop has no documented switch.
+
 **Why blocked (v0.3).** The status gives a reason code (`blockCause`), and the tray shows
 it in words. The codes are: no verified path, path not allowed by your network policy,
 proxy routes DIRECT, rule check, confirming a new path, or fault.

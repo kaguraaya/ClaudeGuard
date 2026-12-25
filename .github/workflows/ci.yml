@@ -119,6 +119,21 @@ jobs:
           $out
           $o = ($out -join "`n") | ConvertFrom-Json
           if (@($o.observations).Count -ne 0) { throw 'unexpected observation on a runner without proxy clients' }
+      - name: Privacy check smoke test (user settings with a secret; names only)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'claude-config'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          '{ "env": { "ANTHROPIC_AUTH_TOKEN": "sk-should-not-appear", "DISABLE_ERROR_REPORTING": "1" } }' | Set-Content (Join-Path $dir 'settings.json')
+          $env:CLAUDE_CONFIG_DIR = $dir
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --privacy-check --json
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $out
+          $text = $out -join "`n"
+          if ($text -match 'sk-should-not-appear|ANTHROPIC_AUTH_TOKEN') { throw 'a settings value or another key leaked' }
+          $o = $text | ConvertFrom-Json
+          if (-not $o.ErrorReportsOff -or $o.TelemetryOff) { throw 'switch state wrong' }
+          if (@(($o.Switches | Where-Object Variable -eq 'DISABLE_ERROR_REPORTING').SetIn) -notcontains 'UserSettings') { throw 'settings.json source not found' }
       - name: Claude discovery smoke test (no Claude installed on the runner)
         shell: pwsh
         run: |

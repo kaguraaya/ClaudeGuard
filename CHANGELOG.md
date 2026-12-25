@@ -37,6 +37,10 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- `--privacy-check`: a read-only report of Claude Code's documented telemetry switches.
+  It shows where each one is set: environment or user `settings.json`. It reads names
+  only, never values and no other key. It changes nothing.
+
 - Read-only DNS check (D-025). It reports whether the names Claude looks up can reach DNS
   servers outside the verified path through the Windows DNS Client: no other DNS servers,
   the TUN core blocks DNS outside the TUN (Mihomo `strict-route` with `dns-hijack`, read

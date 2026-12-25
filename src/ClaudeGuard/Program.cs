@@ -71,6 +71,38 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
     return 0;
 }
 
+if (args.Contains("--privacy-check", StringComparer.OrdinalIgnoreCase))
+{
+    // Read-only, run as the user: Claude Code's documented telemetry switches (names only,
+    // never values; other settings keys are not read). Changes nothing.
+    var privacy = ClaudeGuard.Privacy.ClaudeCodePrivacyCheck.Run();
+    if (args.Contains("--json", StringComparer.OrdinalIgnoreCase))
+    {
+        Console.WriteLine(JsonSerializer.Serialize(privacy, new JsonSerializerOptions { WriteIndented = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }));
+        return 0;
+    }
+
+    Console.WriteLine("Claude Code telemetry (read-only check; nothing is changed):");
+    Console.WriteLine($"  Usage metrics: {(privacy.TelemetryOff ? "off" : "on")}");
+    Console.WriteLine($"  Error reports: {(privacy.ErrorReportsOff ? "off" : "on")}");
+    foreach (var sw in privacy.Switches)
+    {
+        Console.WriteLine($"  {sw.Variable}: {(sw.IsSet ? "set in " + string.Join(", ", sw.SetIn) : "not set")} (stops {sw.Stops})");
+    }
+
+    if (privacy.SettingsProblem is { } settingsProblem)
+    {
+        Console.WriteLine($"  Note: {settingsProblem}");
+    }
+
+    foreach (var note in privacy.Notes)
+    {
+        Console.WriteLine($"  - {note}");
+    }
+
+    return 0;
+}
+
 if (args.Contains("--rule-check", StringComparer.OrdinalIgnoreCase))
 {
     // Optional rule-level DIRECT check: shows the trade-offs and asks before turning it on.
