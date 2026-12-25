@@ -89,8 +89,16 @@ if ($s) {
 '@
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($stopAndWait))
 
+# One source of truth for the version: Directory.Build.props (VersionPrefix / VersionSuffix).
+[xml]$props = Get-Content (Join-Path $RepoRoot "Directory.Build.props") -Raw
+$prefix = ($props.Project.PropertyGroup | ForEach-Object { $_.VersionPrefix } | Where-Object { $_ } | Select-Object -First 1)
+$suffix = ($props.Project.PropertyGroup | ForEach-Object { $_.VersionSuffix } | Where-Object { $_ } | Select-Object -First 1)
+if (-not ($prefix -match '^\d+\.\d+\.\d+$')) { throw "VersionPrefix '$prefix' in Directory.Build.props is not MAJOR.MINOR.PATCH" }
+$version = if ($suffix) { "$prefix-$suffix" } else { $prefix }
+Write-Host "Version $version" -ForegroundColor Cyan
+
 Write-Host "Compiling installer with $iscc..." -ForegroundColor Cyan
-& $iscc "/DStopAndWait=-NoProfile -NonInteractive -EncodedCommand $encoded" $IssScript
+& $iscc "/DStopAndWait=-NoProfile -NonInteractive -EncodedCommand $encoded" "/DAppVersion=$version" "/DAppNumericVersion=$prefix.0" $IssScript
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }

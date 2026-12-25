@@ -45,6 +45,10 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Release workflow. A version tag on `main` publishes `ClaudeGuardSetup-<version>.exe` and `SHA256SUMS.txt` as a GitHub Release; versions with a suffix are published as pre-releases.
+  - It publishes only when the tag matches the version, the commit is on `main`, the unit tests pass and CI succeeded for that commit.
+  - The installer now takes its version from `Directory.Build.props`.
+
 - The heartbeat interval can be changed in the settings window and with `--settings set heartbeat=off|MINUTES|default`. With this, every v0.3 setting can be changed in the UI.
 - The version is now 0.3.0-beta. The README lists what is verified (CI) and what is not yet (VM stage).
 

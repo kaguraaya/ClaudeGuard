@@ -1,0 +1,150 @@
+name: Release
+
+# Publishes a GitHub Release when a version tag (v0.3.0-beta, v1.0.0, ...) is pushed.
+# Gates, in order: the tag equals the version in Directory.Build.props; the tagged commit is
+# on main; the unit tests pass; the CI workflow succeeded for that commit (waited for).
+# A version with a suffix (-beta, -rc.1) is published as a pre-release.
+# By hand (workflow_dispatch) it only builds and keeps the files as a workflow artifact:
+# nothing is published, so the packaging can be checked before a tag is pushed.
+# Write access is limited to the publish job, which runs no repository code.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: windows-2025
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Version and tag checks
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$props = Get-Content Directory.Build.props -Raw
+          $prefix = ($props.Project.PropertyGroup | ForEach-Object { $_.VersionPrefix } | Where-Object { $_ } | Select-Object -First 1)
+          $suffix = ($props.Project.PropertyGroup | ForEach-Object { $_.VersionSuffix } | Where-Object { $_ } | Select-Object -First 1)
+          $version = if ($suffix) { "$prefix-$suffix" } else { $prefix }
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match the version v$version in Directory.Build.props" }
+            git fetch --no-tags origin main
+            git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+            if ($LASTEXITCODE -ne 0) { throw "The tagged commit is not on main: releases are made from main only" }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($suffix) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          "Version $version (pre-release: $([bool]$suffix))" >> $env:GITHUB_STEP_SUMMARY
+      - name: Unit tests
+        shell: pwsh
+        run: dotnet test --project tests/ClaudeGuard.Tests -c Release
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup not available" }
+      - name: Build installer
+        shell: pwsh
+        run: ./installer/build-installer.ps1
+      - name: Package, checksums and notes
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Path release -Force | Out-Null
+          $setup = "ClaudeGuardSetup-$env:VERSION.exe"
+          Copy-Item installer/Output/ClaudeGuardSetup.exe (Join-Path release $setup)
+          $info = (Get-Item (Join-Path release $setup)).VersionInfo
+          if ($info.ProductVersion -ne $env:VERSION) { throw "Installer product version '$($info.ProductVersion)' is not $env:VERSION" }
+          $sums = Get-ChildItem release -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          $sums | Set-Content release/SHA256SUMS.txt -Encoding ascii
+          $tag = "v$env:VERSION"
+          $notes = @"
+          > [!WARNING]
+          > **Not yet tried in real use.** This build has been tested only by automated CI on GitHub's Windows runners (real service, real WFP filters, official proxy cores, stand-in Claude programs). It has not been run with real Claude Desktop / Claude Code installs, real Clash Verge Rev / v2rayN GUIs or on a Windows 11 desktop. Read [What is verified and what is not](https://github.com/$env:GITHUB_REPOSITORY/blob/$tag/README.md#what-is-verified-and-what-is-not-v030-beta) first.
+          >
+          > The installer is **not code-signed** yet (planned for v0.4): Windows SmartScreen will warn. Check its SHA-256 below before running it.
+
+          ## If something goes wrong
+
+          - Claude blocked when it should not be: the tray shows why (or ``ClaudeGuard.exe --status``). An emergency block is released from the tray menu or with ``ClaudeGuard.exe --control release``.
+          - To remove ClaudeGuard: uninstall it from Windows Settings > Apps. The uninstaller removes its WFP filters, so Claude's network access returns to normal.
+          - ClaudeGuard never ends Claude on its own; only the emergency exit you confirm can.
+
+          ## Install
+
+          Windows 10/11 x64 with the .NET 10 Desktop Runtime. Run ``$setup`` as administrator; the tray starts at logon and offers the network form the first time.
+
+          ## SHA-256
+
+          ``````
+          $($sums -join "`n")
+          ``````
+
+          Changes: [CHANGELOG.md](https://github.com/$env:GITHUB_REPOSITORY/blob/$tag/CHANGELOG.md).
+          "@
+          ($notes -split "`n" | ForEach-Object { $_ -replace '^          ', '' }) -join "`n" | Set-Content release-notes.md -Encoding utf8
+          Get-Content release-notes.md
+          Get-Content release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            release/
+            release-notes.md
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Wait for CI on the tagged commit
+        run: |
+          for i in $(seq 1 50); do
+            ok=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count')
+            bad=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=failure&per_page=1" --jq '.total_count')
+            if [ "$ok" -gt 0 ]; then echo "CI succeeded for $GITHUB_SHA"; exit 0; fi
+            if [ "$bad" -gt 0 ]; then echo "CI failed for $GITHUB_SHA: not publishing"; exit 1; fi
+            echo "Waiting for CI on $GITHUB_SHA ($i/50)"; sleep 60
+          done
+          echo "No successful CI run for $GITHUB_SHA within 50 minutes: not publishing"; exit 1
+      - name: Download the build
+        run: gh run download "$GITHUB_RUN_ID" -n release -D out
+      - name: Create the release
+        run: |
+          pre=""; if [ "${{ needs.build.outputs.prerelease }}" = "true" ]; then pre="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" out/release/* --verify-tag $pre \
+            --title "ClaudeGuard $VERSION" --notes-file out/release-notes.md
+          echo "Published $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"

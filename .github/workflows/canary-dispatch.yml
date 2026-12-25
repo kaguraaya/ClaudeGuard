@@ -1,0 +1,27 @@
+name: Weekly compatibility canary
+
+# GitHub runs scheduled workflows only from the default branch (main). Once a week this starts
+# the "Rule check compatibility" workflow (compat.yml) on main (the released code), so a new
+# Mihomo or sing-box release that breaks the rule check is found within a week.
+# The branch is the repository variable CANARY_REF, or main when it is not set.
+# It checks out no code and has no secrets; removing this file stops the canary.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch compat.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ vars.CANARY_REF || 'main' }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/compat.yml/dispatches" -f ref="$REF"
+          echo "Dispatched compat.yml on $REF" >> "$GITHUB_STEP_SUMMARY"

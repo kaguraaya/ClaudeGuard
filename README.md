@@ -554,6 +554,29 @@ app alongside the service and registers it to start at logon via a Startup-folde
 shortcut (not a registry Run key, so a user can remove it themselves by deleting the
 shortcut).
 
+## Download (GitHub Releases)
+
+Each version is published on the [Releases page](https://github.com/kaguraaya/ClaudeGuard/releases) as `ClaudeGuardSetup-<version>.exe` with `SHA256SUMS.txt`. Versions with a suffix (`-beta`, `-rc`) are pre-releases. The installer is not code-signed yet (planned for v0.4), so check the hash before running it:
+
+```powershell
+(Get-FileHash .\ClaudeGuardSetup-0.3.0-beta.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS.txt
+```
+
+Requirements: Windows 10/11 x64 and the .NET 10 Desktop Runtime. Read [What is verified and what is not](#what-is-verified-and-what-is-not-v030-beta) first: no build has been tried in real use yet.
+
+**Making a release** (maintainers):
+1. Set `VersionPrefix` / `VersionSuffix` in `Directory.Build.props` and update `CHANGELOG.md`.
+2. Merge into `main`.
+3. Push the tag: `git tag v0.3.0-beta && git push origin v0.3.0-beta`.
+
+The Release workflow then publishes, but only when all of its checks pass:
+- the tag equals the version in `Directory.Build.props`;
+- the commit is on `main`;
+- the unit tests pass;
+- CI succeeded for that commit.
+
+Running the workflow by hand only builds the installer, to check it, and publishes nothing.
+
 ## Quick start
 
 **Recommended - one-click installer**: download `ClaudeGuardSetup.exe` from the

@@ -12,7 +12,13 @@
 ; only the already-required .NET 10 runtime), then invokes ISCC against this script.
 
 #define AppName "ClaudeGuard"
-#define AppVersion "0.1.0-dev"
+; The build script passes the version from Directory.Build.props (/DAppVersion, /DAppNumericVersion).
+#ifndef AppVersion
+  #define AppVersion "0.0.0-local"
+#endif
+#ifndef AppNumericVersion
+  #define AppNumericVersion "0.0.0.0"
+#endif
 #define AppPublisher "ClaudeGuard Contributors"
 #define AppExeName "ClaudeGuard.exe"
 #define TrayExeName "ClaudeGuard.Tray.exe"
@@ -33,9 +39,11 @@
 AppId={{B7B6E6C1-6E6E-4B7C-9B7C-2C1F6E7A9A11}
 AppName={#AppName}
 AppVersion={#AppVersion}
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion={#AppNumericVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoTextVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-AppPublisherURL=https://github.com/
+AppPublisherURL=https://github.com/kaguraaya/ClaudeGuard
 DefaultDirName={autopf}\ClaudeGuard
 DefaultGroupName=ClaudeGuard
 DisableProgramGroupPage=yes
