@@ -44,6 +44,7 @@ public static class ProtectionFiles
             protectedNow = status.State is ProtectionState.Blocked or ProtectionState.PathPermitted,
             reason = status.Reason,
             blockCause = BlockCause.Of(status),
+            hold = UserHold.SinceUtc is { } held ? new { sinceUtc = held } : null, // the user's emergency block
             generation = status.Generation,
             evidence = new
             {

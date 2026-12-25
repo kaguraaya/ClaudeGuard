@@ -492,6 +492,17 @@ ClaudeGuard.exe --settings set require=default  # back to appsettings.json
 One bad value changes nothing. Changing settings needs an elevated prompt. The status
 (`--control status`, status file) reports the settings in force under `settings`.
 
+**Emergency block and exit from the command line (v0.3):**
+
+```
+ClaudeGuard.exe --control hold            # no permit for Claude until released (any local user; audited)
+ClaudeGuard.exe --control release
+ClaudeGuard.exe --emergency-exit          # hold, then close the protected Claude programs' windows
+ClaudeGuard.exe --emergency-exit --force  # ... and end those still running (unsaved work is lost)
+```
+
+`--emergency-exit` closes nothing unless the service confirms the hold with no permit left (exit 4 otherwise). It reports processes left running, for example the Claude Code CLI, which has no window to close (exit 7).
+
 **What each menu item really does (v0.3 audit).** The tray decides nothing about
 protection: the service's WFP filters do. Its actions are:
 
@@ -501,6 +512,8 @@ protection: the service's WFP filters do. Its actions are:
 | Check now | Asks the service to verify again (control pipe). |
 | Settings... | Opens the settings window (above). It shows what the service reports and changes only what you change, after notices and one UAC prompt. |
 | Restart Claude Desktop... | Asks Claude Desktop's window to close and starts it again. Only processes in Claude Desktop's own install folder are touched: never the Claude Code CLI (it shares the name `claude.exe`) and never a process tree. If Desktop does not close, a second dialog asks before forcing it. The Store version cannot be started by path, so you start it from the Start menu. |
+| Emergency: block Claude and close it... | After your Yes, the actions run in this order:<br>1. The service holds Claude with no permit (`blockCause: held`).<br>2. Only once the service confirms the hold does the tray ask the protected Claude programs, matched by full path, to close their windows.<br>3. Any that stay open are listed, and you are asked again before a forced end; unsaved work is lost.<br><br>Commands Claude started are never ended, and Claude is not started again. The block stays, even across a service restart, until you release it. This runs as you: the service itself never ends a process. |
+| Release the emergency block | Shown while a block is held. It removes the hold, and Claude is permitted again once a verified, approved path is confirmed. |
 | Restart Service / Reapply Protection | Restarts the service (one UAC prompt). The persistent blocks stay in place while it restarts. |
 | Turn protection off (Claude keeps running)... | Runs `--disable-protection` (one UAC prompt): the service stops and ClaudeGuard's own filters are removed. **Claude is not closed** and can connect directly until protection is turned on again. A declined prompt changes nothing and is reported as such. |
 | Turn protection on (then start Claude) | Starts the service, waits up to 30 s for the service to report a verified path with every protected app blocked outside it, and only then starts Claude Desktop if it is not running. It never restarts or closes Claude and never logs in. |

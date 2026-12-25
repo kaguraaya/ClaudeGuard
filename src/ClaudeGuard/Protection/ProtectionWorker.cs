@@ -362,7 +362,12 @@ public sealed class ProtectionWorker : BackgroundService
             utcNow: () => DateTime.UtcNow,
             audit: m => _logger.LogWarning("Control: {Change}", m),
             ruleCheckMode: () => ClaudeGuard.Adapters.RuleCheckModes.Parse(UserSettings.RuleCheck(out _) ?? _options.CurrentValue.Path.RuleCheck),
-            onRequest: UserSettings.CheckForChange); // a CLI that just wrote the file nudges; a change re-evaluates by itself
+            onRequest: UserSettings.CheckForChange, // a CLI that just wrote the file nudges; a change re-evaluates by itself
+            setHold: hold =>
+            {
+                if (hold) UserHold.Engage(DateTime.UtcNow);
+                else UserHold.Release();
+            });
         var server = ClaudeGuard.Control.ControlServer.TryStart(handler, m => _logger.LogWarning("{Message}", m), out var problem);
         if (server is null)
         {

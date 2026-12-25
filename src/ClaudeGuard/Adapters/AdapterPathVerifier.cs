@@ -382,7 +382,7 @@ public sealed class SelectingPathVerifier(Func<PathVerificationOptions> options,
         var o = options();
         var evidence = await (o.UsesAdapters ? adapters.VerifyAsync(cancellationToken) : configured.VerifyAsync(cancellationToken)).ConfigureAwait(false);
         var policy = PathPolicy.From(o);
-        var result = policy.Apply(evidence);
+        var result = UserHold.Apply(policy.Apply(evidence)); // the user's emergency block last: it removes everything
         return !o.UsesAdapters && policy.Clients is not null
             ? result with { Notes = [.. result.Notes, "Protection:Path:Clients applies to the Adapters source only"] }
             : result;

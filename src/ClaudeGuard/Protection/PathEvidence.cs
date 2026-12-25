@@ -170,6 +170,9 @@ public static class WithheldReason
 
     /// <summary>The optional rule check blocked the client.</summary>
     public const string RuleCheck = "rule-check";
+
+    /// <summary>The user's emergency block (control op hold).</summary>
+    public const string Hold = "hold";
 }
 
 /// <summary>Why protected apps are blocked, for the status and the tray (one stable code).</summary>
@@ -183,12 +186,14 @@ public static class BlockCause
     public const string Direct = "direct-routing";
     public const string NotApproved = "not-approved";
     public const string NoVerifiedPath = "no-verified-path";
+    public const string Held = "held";
 
     public static string Of(ProtectionStatus status) => status.State switch
     {
         ProtectionState.PathPermitted => None,
         ProtectionState.Fault => Fault,
         ProtectionState.Starting => Starting,
+        _ when status.Evidence.Withheld.Contains(WithheldReason.Hold) => Held,
         _ when status.Evidence.HasPath => Settling,
         _ when status.Evidence.Withheld.Contains(WithheldReason.RuleCheck) => RuleCheck,
         _ when status.Evidence.Withheld.Contains(WithheldReason.Direct) => Direct,

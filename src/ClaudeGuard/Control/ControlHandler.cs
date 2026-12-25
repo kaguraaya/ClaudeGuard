@@ -22,6 +22,8 @@ public static class ControlProtocol
     public const string Recheck = "recheck";
     public const string RuleCheck = "rule-check";
     public const string RuleCheckRetry = "rule-check-retry";
+    public const string Hold = "hold";
+    public const string Release = "release";
 }
 
 /// <summary>Who sent a request, as the pipe server determined it (not as the client claims).</summary>
@@ -36,7 +38,8 @@ public sealed class ControlHandler(
     Func<DateTime> utcNow,
     Action<string> audit,
     Func<RuleCheckMode>? ruleCheckMode = null,
-    Action? onRequest = null)
+    Action? onRequest = null,
+    Action<bool>? setHold = null)
 {
     /// <summary>An early re-check is honoured at most this often (a local user cannot keep the service busy).</summary>
     public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
@@ -139,8 +142,33 @@ public sealed class ControlHandler(
                 return Ok([]);
             }
 
+            case ControlProtocol.Hold:
+            case ControlProtocol.Release:
+            {
+                // Any local user: holding only adds a block, and releasing returns to the normal
+                // fail-closed policy (a verified, approved path is still needed). Audited.
+                if (setHold is null)
+                {
+                    return Error("unknown-op", "this service has no emergency block");
+                }
+
+                var hold = op == ControlProtocol.Hold;
+                try
+                {
+                    setHold(hold);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Error("failed", $"could not store the emergency block ({ex.GetType().Name})");
+                }
+
+                audit($"emergency block {(hold ? "engaged" : "released")} by {caller.User ?? "?"} (pid {caller.ProcessId})");
+                TryRecheck(force: hold); // a hold applies at once; a release at the next allowed re-check at the latest
+                return Ok(new JsonObject { ["held"] = hold });
+            }
+
             default:
-                return Error("unknown-op", "op must be status, recheck, rule-check or rule-check-retry");
+                return Error("unknown-op", "op must be status, recheck, rule-check, rule-check-retry, hold or release");
         }
     }
 

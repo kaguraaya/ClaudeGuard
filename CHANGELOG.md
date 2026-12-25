@@ -45,6 +45,12 @@ at 0.1.0; entries below this one are the upstream project's history.
 
 ### Added (v0.3)
 
+- Emergency block and exit (tray, `--control hold|release`, `--emergency-exit [--force]`).
+  - Block first: nothing is closed before the service confirms the hold with no permit.
+  - Only the protected Claude executables are closed, by full path, with a graceful close first.
+  - A forced end needs a separate confirmation, and process trees are never ended.
+  - The hold survives a service restart until released.
+
 - Settings window in the tray and `--settings show|set`. They cover the network form,
   approved clients, rule check, inbound blocking and the user-specified core.
   - One UAC prompt applies only what changed.

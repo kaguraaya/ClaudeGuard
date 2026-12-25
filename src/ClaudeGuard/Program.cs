@@ -74,6 +74,12 @@ if (args.Contains("--observe-proxy", StringComparer.OrdinalIgnoreCase))
     return 0;
 }
 
+if (args.Contains("--emergency-exit", StringComparer.OrdinalIgnoreCase))
+{
+    // Block Claude through the service, then close its protected executables (as this user).
+    return await ClaudeGuard.Apps.EmergencyExitCli.RunAsync(args, Console.In, Console.Out, ClaudeGuard.Apps.EmergencyExitCli.Default());
+}
+
 if (args.Contains("--settings", StringComparer.OrdinalIgnoreCase))
 {
     // Show or change the user's settings (user-settings.json; changing needs Administrator).

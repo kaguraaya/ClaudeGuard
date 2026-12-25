@@ -211,6 +211,28 @@ unless only SYSTEM/Administrators can change it), else from appsettings.json.
   unknown: it neither blocks nor releases (a pending retry waits for a check that runs).
 - Xray has no controller: it is reported as not checkable.
 
+## Emergency block and exit (work package B)
+
+**The hold.**
+- The control ops `hold` and `release` engage or lift the user's emergency block.
+- The hold is kept in `%ProgramData%\ClaudeGuard\hold.json`, which only the service writes. It survives a service restart; a file that cannot be read counts as held.
+- Any local user may send these ops, and both are logged: holding only adds a block, and releasing returns to the normal policy, under which a verified, approved path is still needed.
+
+**Effect on the path.**
+- While held, `UserHold.Apply` runs last in the verification chain and removes every path (`Withheld` gets `hold`).
+- The controller then revokes the permits by its normal rules, with no new path into WFP.
+- The status reports `blockCause: held` and `hold.sinceUtc`.
+- A hold re-checks at once. A release is applied at the next allowed re-check at the latest.
+
+**The exit** (`EmergencyExit`, used by the tray and `--emergency-exit`) runs as the user:
+1. It sends `hold` and waits until the live status shows the hold, `allAppsBlocked` and zero permits. If that is not confirmed, nothing is closed.
+2. Only running processes whose image path is one of the status's protected apps are targets. Same-named processes elsewhere, and processes it cannot read (another user's, elevated), are not touched.
+3. It asks the targets' main windows to close and waits up to 10 s.
+4. Only with a separate confirmation (`--force`, the tray's second dialog) does it end the processes that are left, one by one: never their trees.
+5. Nothing is started afterwards.
+
+The service itself never ends a process.
+
 ## User settings (`user-settings.json`, settings window)
 
 The user's choices are kept in `%ProgramData%\ClaudeGuard\user-settings.json`:

@@ -67,6 +67,7 @@ public static class TrayIconFactory
         "direct-routing" => "Blocked: the proxy routes DIRECT",
         "rule-check" => "Blocked: rule check found DIRECT rules",
         "settling" => "Blocked: path found, confirming it is stable",
+        "held" => "Blocked: emergency block (release it in the tray menu)",
         _ => "Blocked: no verified path",
     };
 

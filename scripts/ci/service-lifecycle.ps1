@@ -209,6 +209,33 @@ try {
     Check "settings: back to defaults re-permits and removes the inbound blocks" ($back -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
     Check "settings: proxy port reachable again" (Probe "127.0.0.1" $proxy.Port).ok
 
+    # --- Emergency block and exit (WP-B): block first, only protected paths, no forced end unasked ---
+    $claudeStandIn = Start-Listener $script:Probe   # a protected app that is running (console: no window)
+    & $Exe --control hold | Out-Null
+    Check "hold: accepted from the control pipe" ($LASTEXITCODE -eq 0) $LASTEXITCODE
+    $held = Wait-Until { $s = Read-Status; $s -and $s.blockCause -eq "held" -and $s.hold -and $s.enforcement.permits -eq 0 } 10
+    $results.holdToBlockedMs = if ($held -ge 0) { $held } else { $null }
+    Check "hold: no permit, block cause 'held'" ($held -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+    $p = Probe "127.0.0.1" $proxy.Port 1000
+    Check "hold: protected app blocked from the verified proxy port" (-not $p.ok) $p
+    Check "hold: kept on disk for a restart" (Test-Path (Join-Path $env:ProgramData "ClaudeGuard\hold.json"))
+    $restartAt = [datetime]::UtcNow
+    Restart-Service $ServiceName
+    $stillHeld = Wait-Until { $s = Read-Status; $s -and $s.blockCause -eq "held" -and ([datetime]$s.utc).ToUniversalTime() -gt $restartAt } 30
+    Check "hold: still held after a service restart" ($stillHeld -ge 0) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+    $out = (& $Exe --emergency-exit --yes) -join "`n"
+    $exitCode = $LASTEXITCODE
+    Check "emergency exit: blocks first, leaves a windowless process running without --force (exit 7)" ($exitCode -eq 7 -and -not $claudeStandIn.Process.HasExited -and $out -match "Blocked: the service holds Claude") $out
+    $out = (& $Exe --emergency-exit --yes --force) -join "`n"
+    $exitCode = $LASTEXITCODE
+    $ended = $claudeStandIn.Process.WaitForExit(5000)
+    Check "emergency exit --force: the protected process ended (exit 0)" ($exitCode -eq 0 -and $ended) $out
+    Check "emergency exit: same-named processes outside the protected paths untouched (proxy core stand-ins)" (-not $proxy.Process.HasExited -and -not $other.Process.HasExited)
+    & $Exe --control release | Out-Null
+    $released = Wait-Until { $s = Read-Status; $s -and $s.state -eq "PathPermitted" -and -not $s.hold } 20
+    Check "release: permitted again on the verified path" ($released -ge 0 -and (Probe "127.0.0.1" $proxy.Port).ok) (Read-Status | ConvertTo-Json -Depth 6 -Compress)
+    Check "release: hold file removed" (-not (Test-Path (Join-Path $env:ProgramData "ClaudeGuard\hold.json")))
+
     $running = Global-Settings
     Check "global settings unchanged while running" (Same-Settings $running $before) @{ before = $before; running = $running }
 

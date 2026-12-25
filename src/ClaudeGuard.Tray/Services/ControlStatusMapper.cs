@@ -23,7 +23,8 @@ public sealed record ProtectionDetails(
     IReadOnlyList<string> Problems,
     IReadOnlyList<string> Notes,
     IReadOnlyList<string> AppPaths,
-    string? BlockCause = null);
+    string? BlockCause = null,
+    bool Held = false);
 
 /// <summary>
 /// Maps the control pipe's <c>status</c> response to the tray's states. A state the
@@ -78,7 +79,8 @@ public static class ControlStatusMapper
             problems,
             [.. (status["evidence"]?["notes"] is JsonArray n ? n.Select(Text).OfType<string>() : []), .. (status["notes"] is JsonArray m ? m.Select(Text).OfType<string>() : [])],
             apps is null ? [] : apps.Select(a => Text(a?["path"])).OfType<string>().ToList(),
-            Text(status["blockCause"]));
+            Text(status["blockCause"]),
+            status["hold"] is JsonObject);
         return new ControlView(trayState, snapshot, ruleCheck, reason, details, ClaudeGuard.Protection.SettingsDraft.FromStatus(status["settings"]));
     }
 

@@ -224,6 +224,10 @@ public partial class App : System.Windows.Application
         menu.Items.Add("Open Tray Logs", null, (_, _) => SafeInvoke("Open Tray Logs", OpenTrayLogs));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Restart Claude Desktop...", null, async (_, _) => await SafeInvokeAsync("Restart Claude Desktop", DoRestartClaudeAsync));
+        menu.Items.Add("Emergency: block Claude and close it...", null, async (_, _) => await SafeInvokeAsync("Emergency exit", DoEmergencyExitAsync));
+        var release = new ToolStripMenuItem("Release the emergency block", null, async (_, _) => await SafeInvokeAsync("Release emergency block", DoReleaseHoldAsync));
+        menu.Items.Add(release);
+        menu.Opening += (_, _) => release.Visible = _lastPolled?.Details?.Held == true;
         menu.Items.Add("Restart Service", null, async (_, _) => await SafeInvokeAsync("Restart Service", DoRestartServiceAsync));
         menu.Items.Add("Reapply Protection", null, async (_, _) => await SafeInvokeAsync("Reapply Protection", DoReapplyProtectionAsync));
         menu.Items.Add(new ToolStripSeparator());
@@ -521,6 +525,79 @@ public partial class App : System.Windows.Application
     /// Restarts Claude Desktop only (never the Claude Code CLI, never a process tree): asks its
     /// window to close, and forces it only after a second, explicit confirmation.
     /// </summary>
+    /// <summary>
+    /// Work package B: block first (the service holds Claude with no permit), then close only
+    /// the protected Claude executables, gracefully; a forced end needs a second confirmation.
+    /// Runs as this user; the service never ends a process. Nothing is started afterwards.
+    /// </summary>
+    private async Task DoEmergencyExitAsync()
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            "紧急阻断并关闭 Claude？\n" +
+            "1. 先阻断：Claude 立即不能联网，确认阻断后才关闭任何程序；阻断一直保持，直到你在托盘菜单中解除。\n" +
+            "2. 只关闭受保护的 Claude 程序，先请求窗口关闭；无法正常关闭的，会再问你是否强制结束（未保存的内容会丢失）。\n" +
+            "3. Claude 启动的命令继续运行；之后不会自动启动 Claude。\n\n" +
+            "Block Claude now and close it?\n" +
+            "1. Block first: Claude cannot connect at once; nothing is closed before that is confirmed. The block stays until you release it in the tray menu.\n" +
+            "2. Only the protected Claude programs are closed, by asking their windows first; for any that do not close you are asked again before a forced end (unsaved work is lost).\n" +
+            "3. Commands Claude started keep running; Claude is not started again.",
+            "ClaudeGuard - Emergency", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        var exit = ClaudeGuard.Apps.EmergencyExitCli.Default();
+        var block = await exit.BlockAsync(TimeSpan.FromSeconds(10));
+        if (!block.Confirmed)
+        {
+            Log.Warning("Emergency exit: block not confirmed: {Problem}", block.Problem);
+            System.Windows.MessageBox.Show($"Not done: {block.Problem}", "ClaudeGuard - Emergency", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        Log.Warning("Emergency exit: block confirmed (hold, no permit); closing protected Claude programs");
+        var result = await exit.CloseAsync(block.ProtectedPaths, force: false, TimeSpan.FromSeconds(10));
+        var forced = 0;
+        if (result.Remaining.Count > 0)
+        {
+            var list = string.Join("\n", result.Remaining.Select(p => $"  {ClaudeGuard.Apps.EmergencyExit.FileName(p.Path)} (pid {p.Pid}){(p.HasWindow ? "" : " - no window (e.g. the Claude Code CLI)")}"));
+            var force = System.Windows.MessageBox.Show(
+                $"These Claude programs are still running (blocked, they cannot connect):\n{list}\n\n强制结束？未保存的内容会丢失。\nEnd them now? Unsaved work is lost.",
+                "ClaudeGuard - Emergency", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (force == MessageBoxResult.Yes)
+            {
+                var second = await exit.CloseAsync(block.ProtectedPaths, force: true, TimeSpan.FromSeconds(2));
+                forced = second.Forced.Count;
+                result = result with { Remaining = second.Remaining, Failures = second.Failures };
+            }
+        }
+
+        Log.Warning("Emergency exit: {Closed} closed, {Forced} ended, {Remaining} still running, {Failures} failure(s)", result.Closed.Count, forced, result.Remaining.Count, result.Failures.Count);
+        ShowBalloon("ClaudeGuard - Emergency block on",
+            $"{result.Closed.Count} closed, {forced} ended, {result.Remaining.Count} still running (blocked). Release the block in the tray menu when ready.",
+            result.Remaining.Count + result.Failures.Count == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        RefreshStatus();
+    }
+
+    private async Task DoReleaseHoldAsync()
+    {
+        try
+        {
+            var response = await ClaudeGuard.Control.ControlClient.SendAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = ClaudeGuard.Control.ControlProtocol.Release });
+            var ok = response["ok"]?.GetValue<bool>() == true;
+            ShowBalloon("ClaudeGuard", ok
+                ? "Emergency block released: Claude is permitted again once a verified, approved path is confirmed."
+                : "The service did not release the emergency block.", ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        catch (ClaudeGuard.Control.ControlException ex)
+        {
+            ShowBalloon("ClaudeGuard", $"The service is not reachable: {ex.Message}", ToolTipIcon.Warning);
+        }
+
+        RefreshStatus();
+    }
+
     private async Task DoRestartClaudeAsync()
     {
         var confirm = System.Windows.MessageBox.Show(
