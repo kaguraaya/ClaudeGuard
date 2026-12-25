@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - ClaudeGuard 0.3.2-beta (development)
+
+### Added (v0.3.2: first-use data in one session, D-061)
+
+- First-use timeline `timeline.jsonl`: bounded at 2 x 1 MB, every string redacted. It holds
+  decisions (including what observe mode would do), their triggers, service start and stop
+  with Windows build and Claude versions, heartbeats, control changes (without user names)
+  and step marks.
+- Claude connection counts: the protected apps' own connections, classified by their local
+  end (verified path, proxy port, other interface), read from the system connection table.
+  This is the ground truth that decisions are checked against. Remote addresses are never
+  stored. A connection outside the verified path while permitting is recorded as a suspect.
+- `--observe mark <text>`, a `mark` control op (any user, no effect on protection) and a
+  tray submenu with the first-use guide's steps.
+- The feedback report gains the timeline and its summary, version facts and the service
+  log's warnings and heartbeat summary. The tray makes the report elevated when allowed.
+- First-use guide rewritten to collect everything in one round: 8 h observe with marked
+  steps O1-O12, then a day of protection with P1-P5, then one report.
+
+### Fixed (v0.3.2)
+
+- In observe mode the service log did not record changes of what ClaudeGuard would do (the
+  log's change key ignored them). It now logs each change.
+
 ## [0.3.1-beta] - 2026-12-25
 
 ### Added (v0.3.1: first real use)

@@ -81,6 +81,14 @@ public static partial class DiagnosticReport
         var environment = EnvironmentInfo.Windows();
         environment["claudeApps"] = EnvironmentInfo.Apps(apps);
         var report = Build(status, source, proxies, DateTime.UtcNow, Version(), Environment.OSVersion.Version.ToString(), environment, Timeline.ReadAll(), ReadLogs());
+        try
+        {
+            _ = Directory.EnumerateFiles(ProtectionFiles.Directory).Any();
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            report["timelineNote"] = "The timeline and the service log are readable by administrators only: make the report as administrator to include them.";
+        }
         return report.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 

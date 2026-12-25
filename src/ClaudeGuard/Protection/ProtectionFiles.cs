@@ -5,8 +5,9 @@ namespace ClaudeGuard.Protection;
 
 /// <summary>
 /// Files under %ProgramData%\ClaudeGuard used by the WFP backend. Writes are atomic
-/// (temp file + replace). Only a fixed set of fields is written: no connection data,
-/// no proxy configuration, no credentials.
+/// (temp file + replace). Only a fixed set of fields is written: no proxy configuration, no
+/// credentials, no remote addresses. (The first-use timeline, Diagnostics.Timeline, keeps
+/// counts of Claude's connections by their local end only.)
 /// </summary>
 public static class ProtectionFiles
 {

@@ -9,8 +9,15 @@ in two steps.
 1. **Observe**: protection off for a short time. ClaudeGuard only reports what it would do.
 2. **Protect**: protection on. You check that it blocks and permits when it should.
 
-It takes about 30 minutes of active checking. You can stop at any point, and every step
+The aim is to collect **everything the next development steps need in one round**, so
+no second round is needed. It takes about an hour of active steps spread over a day; the
+rest of the time you use the computer as usual. You can stop at any point, and every step
 can be undone.
+
+Throughout, ClaudeGuard writes a timeline: each decision, what triggered it (a network
+change, sleep and wake, a proxy core start), and which way Claude's own connections
+actually went (the TUN, the local proxy port, or another network interface). The final
+report carries this timeline and a summary, so you do not need to write anything down.
 
 ## Before you start: how to undo anything
 
@@ -36,67 +43,107 @@ without ClaudeGuard.
 4. The tray icon appears. The first time, it asks which network form to require (TUN, local
    proxy or either). If unsure, choose the one you normally use.
 
-## 1. Observe (about 2 hours, protection OFF)
+## 1. Observe (choose 8 hours, protection off)
 
-Tray menu: **First-use check: observe mode (protection off)...** Read the notice, then choose
-2 hours (Yes) or 8 hours (No). Windows asks for administrator approval. On the command line:
-`ClaudeGuard.exe --observe start 2`.
+Tray menu: **First-use check: observe mode (protection off)...**. Read the notice and choose
+**8 hours (No)**; Windows asks for administrator approval. From the command line:
+`ClaudeGuard.exe --observe start 8`.
 
-While it runs the tray icon is **orange**. Its tooltip says *NOT protected: observe mode*,
+Choose 8 hours so that ordinary use after the steps, and a sleep or a night, are recorded
+too. You can end it early at any time.
+
+While it runs, the tray icon is **orange** and its tooltip says *NOT protected: observe mode*,
 followed by *Would permit: ...* or *Would block: ...*.
 
-Use Claude as you normally do, with your proxy client as usual. Then work through these, and
-note what the tooltip says for each one:
+### 1a. The steps (about 40 minutes)
 
-| # | Do this | Expected "would" |
+**Before each step**, click the matching item in the tray menu **First-use: mark the step I
+am doing now**, then do the step. From the command line, for example:
+`ClaudeGuard.exe --observe mark "O4: TUN off - system proxy only"`. The mark goes into the
+timeline, and the report lists what happened in the 3 minutes after each step, so you do not
+need to copy the tooltip.
+
+Wait about 30 seconds after each step before the next one. Skip anything you never use
+(for example, TUN if you never turn it on).
+
+| Mark | Do this | Expected "would" |
 |---|---|---|
-| 1 | Proxy client on, TUN on, Claude Desktop open | Would permit: the TUN interface |
-| 2 | Same, with Claude Code in a terminal (`claude`) | Same; Claude Code is listed among the protected apps in **Open Status** |
-| 3 | Switch node in the proxy client | Still would permit (may show "confirming" for a second) |
-| 4 | Turn TUN off in the client (system proxy only) | Would permit the local proxy port if your network form allows it; otherwise would block |
-| 5 | Set the client to direct / global DIRECT mode | Would block: the proxy routes DIRECT |
-| 6 | Quit the proxy client | Would block: no verified path |
-| 7 | Start it again | Would permit within a few seconds |
-| 8 | Sleep the PC and wake it | Would permit again after waking |
-| 9 | Change network (another Wi-Fi, or unplug and replug) | Would permit again after the change |
+| O1 | Turn on TUN in your proxy client, open Claude Desktop and ask a question | Would permit: the TUN interface |
+| O2 | Use Claude Code (`claude`) in a terminal for a small task | Same |
+| O3 | Switch the proxy node in the client | Still would permit (may briefly show "confirming") |
+| O4 | Turn TUN off, system proxy only, and use Claude again | Would permit the local proxy port if your network form allows it, else would block |
+| O5 | Switch the client to direct mode, or DIRECT in global mode | Would block: proxy is DIRECT |
+| O6 | Quit the proxy client | Would block: no verified path |
+| O7 | Start the proxy client again, in your usual mode | Back to would permit within seconds |
+| O8 | Put the computer to sleep, wake it after a minute | Back to would permit after waking |
+| O9 | Change network (other Wi-Fi, or unplug and replug the cable) | Back to would permit after the change |
+| O10 | Quit Claude Desktop completely and open it again; update it if offered | Still would permit; a new version is protected automatically |
+| O11 | Restart the computer (observe mode continues after the restart) | Would permit again once the proxy is up |
+| O12 | Back to your usual setup | Would permit |
 
-**Open Status** in the tray shows the full facts: which Claude programs are protected, what
-proxy client and cores were recognised, and the notes on what was and was not checked.
+**Whenever something looks wrong** (a result differs from the expected one, Claude cannot
+connect, an odd message), click **Something looked wrong just now** in the tray menu and
+carry on.
 
-If a row looks wrong, that is exactly what this step is for. Create a diagnostics report
-(section 3) before you change anything.
+### 1b. The rest of the time: use it as usual
 
-## 2. Protect (protection ON)
+After O12, leave it alone and use the computer and Claude as usual, including sleep or a
+night. Observe mode ends by itself when its time is up, and the protect stage in section 2
+begins.
 
-Tray menu: **End observe mode now (protect Claude again)**. It also ends by itself when the
-time is up. The icon turns **green** (verified path) or **red** (blocked, with the reason).
+## 2. Protect (after observe mode, for at least a day)
 
-Check the important cases with protection on:
+Observe mode ends by itself when its time is up. To start this stage earlier, choose
+**End observe mode now (protect Claude again)** in the tray menu. The icon then turns
+**green** (verified path) or **red** (blocked, with the reason).
 
-| # | Do this | Expected |
+Again, **mark each step before you do it**:
+
+| Mark | Do this | Expected |
 |---|---|---|
-| 1 | Proxy and TUN on, use Claude | Works normally; icon green |
-| 2 | Quit the proxy client | Claude cannot connect within seconds; icon red, "no verified path"; Claude keeps running |
-| 3 | Start the proxy client again | Claude works again within a few seconds, without restarting it |
-| 4 | Client in DIRECT mode | Claude blocked; icon red, "the proxy routes DIRECT" |
-| 5 | Other apps (browser, games) | Never affected; only Claude is protected |
+| P1 | Use Claude with your usual setup | Works; icon green |
+| P2 | Quit the proxy client | Within seconds Claude cannot connect; icon red, "no verified path"; Claude keeps running |
+| P3 | Start the proxy client again | Back within seconds, without restarting Claude |
+| P4 | Switch the client to DIRECT | Claude blocked; icon red, "proxy is DIRECT"; then switch back to your usual mode |
+| P5 | Use other programs (browser, games) | Not affected; only Claude is protected |
 
-## 3. Create a diagnostics report and send it
+Then use it as usual for at least a day. When Claude is blocked or something is misjudged,
+click **Something looked wrong just now**. If you need Claude back at once, use the undo
+table at the top.
 
-Tray menu: **Create a diagnostics report (to read, then share)**. It opens a file. Read it,
-then paste it into your feedback. On the command line: `ClaudeGuard.exe --feedback-report --out report.json`.
+## 3. Make the report and send it (once)
 
-The report contains whitelisted fields only:
-- ClaudeGuard's state and reasons;
-- the file names of the protected Claude programs, but not their folders;
-- the proxy client, core names and versions;
-- the TUN and mode facts;
-- the settings, with networks reduced to counts.
+After a day of the protect stage, choose **Create a diagnostics report (to read, then
+share)** in the tray menu. Windows asks for administrator approval: with it, the report
+includes the service log; without it, the report is still made, without the log. It opens
+when ready: read it, then send it.
 
-Full paths, IP addresses, user names, controller endpoints and node names are removed.
-ClaudeGuard never reads chats, tokens, subscriptions or node settings, so they cannot appear.
+From the command line (administrator PowerShell):
+`ClaudeGuard.exe --feedback-report --out report.json`.
 
-Useful feedback includes:
-- which row of section 1 or 2 did not match, and what you saw instead;
-- your Windows version, proxy client and version, and whether TUN was on;
-- the diagnostics report from just after it happened.
+**The report contains:**
+- The timeline of sections 1 and 2, and a summary:
+  - how long each state lasted;
+  - what happened in the 3 minutes after each mark;
+  - how long each kind of event took to reach a decision;
+  - which way Claude's connections went in each state;
+  - suspects: Claude connections outside the verified path while ClaudeGuard permitted.
+- Windows build, .NET version, Claude executables by file name and version, proxy client and
+  core names and versions, TUN and mode, settings (networks as counts only).
+- Warnings and errors from the service log (redacted), and the long-run memory, handle and
+  CPU summary.
+
+**The report does not contain:**
+- Full paths, IP addresses or user names: they are removed, and a path keeps its file name only.
+- The far end of Claude's connections: they are classified only by their local end (which
+  network interface or local port). Remote addresses are never stored.
+- Chat content, tokens, subscriptions, node names or node settings: ClaudeGuard never reads
+  them, so they cannot be in the report.
+
+Network interfaces appear as type and name, for example "Wireless80211 'Intel(R) Wi-Fi 6
+AX201'", to tell a TUN adapter from a physical one. If you prefer, change the name to "Wi-Fi"
+before sending.
+
+The timeline keeps about 2 MB at most; older entries are overwritten. The timeline and the
+log are readable by administrators only. They stay in `C:\ProgramData\ClaudeGuard` after an
+uninstall; delete that folder if you do not want them.

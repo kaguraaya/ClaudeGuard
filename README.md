@@ -11,7 +11,7 @@ It is a fork of [ClaudeVpnGuardian](https://github.com/adibtavakolizade71/Claude
 are kept.
 
 > [!WARNING]
-> **Status: v0.3.1-beta (development), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
+> **Status: v0.3.2-beta (development), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
 > - If an adapter cannot read your proxy client, Claude stays blocked and `--status` says why. You can fall back to `"Source": "Configured"` with your TUN alias or proxy port.
 > - See [What is verified and what is not](#what-is-verified-and-what-is-not) before relying on it.
 > - **First use:** follow [docs/first-use.md](docs/first-use.md) ([中文](docs/first-use.zh-CN.md)). Start in observe mode (protection off for a chosen time; the tray shows what ClaudeGuard would do), then turn protection on and check it.
@@ -359,6 +359,7 @@ Not covered yet: the real client GUIs, Xray TUN, IPv6, sleep and network changes
 | v0.1.0-dev | .NET 10, rename, CI; Windows Filtering Platform (WFP) enforcement that stays in force while healthy and fails closed; real (queried, not assumed) protection state; crash-safe journal; test probe and Windows integration tests |
 | v0.2.0-dev | Clash Verge Rev / Mihomo and v2rayN adapters (sing-box TUN, Xray + sing-box TUN, Xray TUN, plain proxy); native network events; Claude Desktop / CLI identity (discovery, pre-registration, update without gaps, process-start fallback) |
 | v0.3.1-beta | First real use: observe mode (time-boxed, truthfully reported), privacy-safe diagnostics report, first-use guide. CI-verified; real-desktop trial pending |
+| v0.3.2-beta | First-use data in one session: timeline of decisions and triggers, Claude connection counts by local end (ground truth), step marks, report with summary and service log |
 | v0.3.0-beta | Network policy and failure handling (network form, clients, sleep/resume, block causes); emergency block and exit; settings window; custom core; DNS exposure check; approved networks (local); privacy check; long-run log. Done, CI-verified (see above) |
 | v0.4.0-rc | Feature freeze. Windows 11 VM: real Claude installs and proxy GUIs, D-025/D-026, install/upgrade/uninstall without residue, 24 h / 72 h runs, installer signing and integrity, final security review |
 | v1.0.0 | Stable release with a verified compatibility matrix |
@@ -556,7 +557,7 @@ app alongside the service and registers it to start at logon via a Startup-folde
 shortcut (not a registry Run key, so a user can remove it themselves by deleting the
 shortcut).
 
-## First use: observe mode and diagnostics (v0.3.1)
+## First use: observe mode and diagnostics (v0.3.1, data in one session since v0.3.2)
 
 The first run on a real desktop is the step CI cannot cover. Follow
 [docs/first-use.md](docs/first-use.md) ([中文](docs/first-use.zh-CN.md)) for a checklist.
@@ -579,6 +580,21 @@ The first run on a real desktop is the step CI cannot cover. Follow
     counts.
   - **What it removes.** Full paths, IP addresses, user names, controller endpoints and node names.
   - **Read it first.** Read it before you share it.
+- **First-use timeline** (v0.3.2), so one session gives all the data and no second round is
+  needed. `timeline.jsonl` in the state folder (administrators only), at most 2 x 1 MB,
+  every string redacted.
+  - **Decisions.** Each change of what ClaudeGuard decides, or in observe mode would decide,
+    with the re-verification reason and the triggers (network change, sleep and wake, proxy
+    core start, path owner exit, settings, apps, control requests).
+  - **Claude's connections.** Counts of the protected apps' own connections by their local end:
+    the verified path, the proxy port, or another interface (type and adapter name). It is
+    read from the system connection table every 10 s in observe mode, 30 s otherwise. No
+    remote address is stored and no port is probed. A connection outside the verified path
+    while ClaudeGuard permits is recorded and logged as a suspect.
+  - **Step marks.** `--observe mark <text>`, or the tray menu's list of the guide's steps.
+  - **In the report.** The report adds the timeline, a summary (time per state, what followed
+    each mark, reaction time after each trigger, connections per state), Windows build and
+    Claude versions, and the service log's warnings with the heartbeat summary.
 
 ## Download (GitHub Releases)
 
