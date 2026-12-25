@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Thin, allocation-light wrapper over the user-mode Windows Filtering Platform API
+    (fwpuclnt.dll). No kernel driver, no callouts. Source-generated P/Invoke only, so the
+    library stays trimming / Native AOT compatible.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>ClaudeGuard.Wfp</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ClaudeGuard.Tests" />
+    <InternalsVisibleTo Include="ClaudeGuard.Wfp.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

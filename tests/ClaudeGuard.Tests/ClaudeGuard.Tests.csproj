@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Pure-logic unit tests for the service. Deliberately does NOT reference the WPF tray
+    project, so it runs on any OS with the .NET 10 runtime (Linux CI and dev containers
+    included). Tray tests live in ClaudeGuard.Tray.Tests and need Windows.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ClaudeGuard\ClaudeGuard.csproj" />
+    <ProjectReference Include="..\..\src\ClaudeGuard.Wfp\ClaudeGuard.Wfp.csproj" />
+  </ItemGroup>
+
+</Project>

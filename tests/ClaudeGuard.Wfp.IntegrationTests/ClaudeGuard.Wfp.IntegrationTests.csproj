@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Real WFP tests: they add filters to the Base Filtering Engine and check, with real
+    connections from a separate probe executable, what is blocked and what is not.
+    Need Windows and Administrator. Elsewhere they are skipped - unless
+    CLAUDEGUARD_REQUIRE_WFP=1 (set in CI), in which case a skip is a failure.
+    Tests use a fixed test provider/sublayer (WfpPolicyKeys.Test), remove everything under
+    it before and after each test, and never touch the production ClaudeGuard objects.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ClaudeGuard.Wfp\ClaudeGuard.Wfp.csproj" />
+    <ProjectReference Include="..\..\src\ClaudeGuard\ClaudeGuard.csproj" />
+    <!-- Build order only; the probe is copied next to the tests as a separate executable. -->
+    <ProjectReference Include="..\..\tools\ClaudeGuard.TestProbe\ClaudeGuard.TestProbe.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyTestProbe" AfterTargets="Build">
+    <ItemGroup>
+      <_ProbeFile Include="$(MSBuildThisFileDirectory)..\..\tools\ClaudeGuard.TestProbe\bin\$(Configuration)\net10.0-windows\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ProbeFile)" DestinationFiles="@(_ProbeFile->'$(OutDir)probe\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

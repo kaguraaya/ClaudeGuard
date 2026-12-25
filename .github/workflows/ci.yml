@@ -1,0 +1,215 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  # Fast feedback: pure-logic unit tests that do not need Windows.
+  unit-linux:
+    name: Unit tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore tests/ClaudeGuard.Tests/ClaudeGuard.Tests.csproj
+      - name: Test
+        run: dotnet test --project tests/ClaudeGuard.Tests -c Release --no-restore
+
+  # Full build + every test project on Windows. Windows runners run elevated, which is
+  # what the WFP integration tests added in v0.1 M2 will rely on.
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore ClaudeGuard.sln
+      - name: Build (warnings are errors)
+        run: dotnet build ClaudeGuard.sln -c Release --no-restore -warnaserror
+      - name: Test (unit + real WFP integration tests)
+        env:
+          # The runner is elevated, so WFP tests must run here: a skip is a failure.
+          CLAUDEGUARD_REQUIRE_WFP: "1"
+          CLAUDEGUARD_OBSERVATIONS: ${{ github.workspace }}/TestResults/wfp-observations.jsonl
+        run: dotnet test --solution ClaudeGuard.sln -c Release --no-build --report-xunit-trx --results-directory TestResults
+      - name: Show WFP observations
+        if: always()
+        shell: pwsh
+        run: if (Test-Path TestResults/wfp-observations.jsonl) { Get-Content TestResults/wfp-observations.jsonl }
+      - name: Test leftovers (account and WFP objects)
+        shell: pwsh
+        run: |
+          # NonAdminTamperTests creates the local account cg_stduser; it must be gone.
+          net user cg_stduser 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw 'Test account cg_stduser still exists' }
+          Write-Output 'cg_stduser: removed'
+          # No WFP filter of any test provider (d1f0a6c2-...-9e2b7f3d6aNN) may be left.
+          netsh wfp show filters file=filters.xml | Out-Null
+          $left = Select-String -Path filters.xml -Pattern 'd1f0a6c2-58e3-4b7a-a1c4-9e2b7f3d6a' -SimpleMatch
+          if ($left) { $left | Select-Object -First 5 | Out-String | Write-Output; throw 'WFP test filters left behind' }
+          Write-Output 'WFP test filters: none left'
+      - name: Service lifecycle and idle overhead (real service)
+        shell: pwsh
+        run: ./scripts/ci/service-lifecycle.ps1 -ProbeDir tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe -OutFile TestResults/service-lifecycle.json
+      - name: Show service lifecycle results
+        if: always()
+        shell: pwsh
+        run: if (Test-Path TestResults/service-lifecycle.json) { Get-Content TestResults/service-lifecycle.json }
+      - name: Host-Safe diagnostics proof (changes nothing, sends nothing, starts nothing, no elevation needed)
+        shell: pwsh
+        run: ./scripts/ci/host-safe.ps1 -Exe src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.exe -Probe tests/ClaudeGuard.Wfp.IntegrationTests/bin/Release/net10.0-windows/probe/ClaudeGuard.TestProbe.exe
+      - name: VM kit smoke test (Windows PowerShell 5.1, runner stands in for the VM)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish tools/ClaudeGuard.TestProbe -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o tools/vm-kit/bin -v q
+          if ($LASTEXITCODE -ne 0) { throw 'probe publish failed' }
+          # Without -ConfirmTestVm the kit must refuse to run.
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-File','tools/vm-kit/Invoke-VmKit.ps1','-Scenario','dns' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 2) { throw "kit ran without -ConfirmTestVm (exit $($p.ExitCode))" }
+          # Default output folder (no -OutDir) must work under Windows PowerShell 5.1 -File.
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-File','tools/vm-kit/Invoke-VmKit.ps1','-Scenario','listeners','-ListenMinutes','0','-NoPackage','-ConfirmTestVm' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0 -or -not (Get-ChildItem tools/vm-kit/results -Filter result.json -Recurse)) { throw "default output folder failed (exit $($p.ExitCode))" }
+          Remove-Item tools/vm-kit/results -Recurse -Force
+          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario dns -Label ci-runner -NoPackage -OutDir TestResults/vmkit -ConfirmTestVm
+          $p = Start-Process tools/vm-kit/bin/ClaudeGuard.TestProbe.exe -ArgumentList 'listen','0.0.0.0','0' -PassThru -WindowStyle Hidden
+          ./tools/vm-kit/Invoke-VmKit.ps1 -Scenario listeners -ListenMinutes 1 -ClaudeProcessNames 'ClaudeGuard.TestProbe' -Label ci-standin -NoPackage -OutDir TestResults/vmkit -ConfirmTestVm
+          Stop-Process -Id $p.Id
+          $runs = Get-ChildItem TestResults/vmkit -Directory | Sort-Object Name
+          $dns = Get-Content (Join-Path $runs[0].FullName 'result.json') -Raw | ConvertFrom-Json
+          $lis = Get-Content (Join-Path $runs[-1].FullName 'result.json') -Raw | ConvertFrom-Json
+          $dns | ConvertTo-Json -Depth 8
+          $lis | ConvertTo-Json -Depth 8
+          if ($dns.error -or $lis.error) { throw "kit error: $($dns.error) $($lis.error)" }
+          if (@($dns.dns.resolves | Where-Object { $_.ok }).Count -eq 0) { throw 'no name resolved' }
+          if ($dns.dns.dnsClientEvents.Count -eq 0) { throw 'no DNS Client events captured' }
+          if (@($dns.dns.dnsClientEvents | Where-Object { $_.caller -eq 'probe' }).Count -eq 0) { throw 'probe not identified as the DNS caller' }
+          if (@($dns.dns.summary.systemResolverSentVia).Count -eq 0) { throw 'no DNS send attributed to an adapter' }
+          if (@($dns.dns.summary.systemResolverSentVia | Where-Object { $_.adapter -eq '' }).Count -gt 0) { throw 'DNS send without adapter name' }
+          if ((Get-Content (Join-Path $runs[0].FullName 'result.json') -Raw) -match 'Blob') { throw 'raw DNS packet fields leaked into the result' }
+          if ($lis.listeners.nonLoopback -lt 1) { throw 'stand-in listener on 0.0.0.0 not found' }
+          if ((Get-WinEvent -ListLog 'Microsoft-Windows-DNS-Client/Operational').IsEnabled) { Write-Output 'note: DNS Client log was enabled before the kit ran' }
+      - name: Proxy observation smoke test (no proxy client on the runner)
+        shell: pwsh
+        run: |
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --observe-proxy
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $out
+          $o = ($out -join "`n") | ConvertFrom-Json
+          if (@($o.observations).Count -ne 0) { throw 'unexpected observation on a runner without proxy clients' }
+      - name: Privacy check smoke test (user settings with a secret; names only)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'claude-config'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          '{ "env": { "ANTHROPIC_AUTH_TOKEN": "sk-should-not-appear", "DISABLE_ERROR_REPORTING": "1" } }' | Set-Content (Join-Path $dir 'settings.json')
+          $env:CLAUDE_CONFIG_DIR = $dir
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --privacy-check --json
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $out
+          $text = $out -join "`n"
+          if ($text -match 'sk-should-not-appear|ANTHROPIC_AUTH_TOKEN') { throw 'a settings value or another key leaked' }
+          $o = $text | ConvertFrom-Json
+          if (-not $o.ErrorReportsOff -or $o.TelemetryOff) { throw 'switch state wrong' }
+          if (@(($o.Switches | Where-Object Variable -eq 'DISABLE_ERROR_REPORTING').SetIn) -notcontains 'UserSettings') { throw 'settings.json source not found' }
+          # G part 2: a planted usage-tool command is found but never run; location consent is read.
+          $tools = Join-Path $env:RUNNER_TEMP 'usage-tools'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          $marker = Join-Path $tools 'ran.txt'
+          "@echo ran> `"$marker`"" | Set-Content (Join-Path $tools 'ccusage.cmd')
+          $env:PATH = "$tools;$env:PATH"
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --privacy-check --json
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $o = ($out -join "`n") | ConvertFrom-Json
+          $o.LocalNotes
+          if (@($o.ThirdPartyTools | Where-Object Command -eq 'ccusage').Count -ne 1) { throw 'planted ccusage not found' }
+          if (Test-Path $marker) { throw 'the tool was run' }
+          if ($null -eq $o.Location) { throw 'location status not read on Windows' }
+          if (-not (($o.LocalNotes -join ' ') -match 'neither changes nor fakes location')) { throw 'location note missing' }
+      - name: Claude discovery smoke test (no Claude installed on the runner)
+        shell: pwsh
+        run: |
+          $out = & dotnet src/ClaudeGuard/bin/Release/net10.0-windows/ClaudeGuard.dll --discover-claude
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          $out
+          $o = ($out -join "`n") | ConvertFrom-Json
+          if (@($o.apps | Where-Object { $_.Protect }).Count -ne 0) { throw 'unexpected Claude executable on the runner' }
+          if (@($o.watchedFolders).Count -lt 1) { throw 'no folder would be watched' }
+      - name: Package VM kit
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          Compress-Archive -Path tools/vm-kit/Invoke-VmKit.ps1, tools/vm-kit/README.md, tools/vm-kit/bin -DestinationPath out/claudeguard-vm-kit.zip -Force
+      - name: Upload VM kit
+        uses: actions/upload-artifact@v7
+        with:
+          name: claudeguard-vm-kit
+          path: out/claudeguard-vm-kit.zip
+      - name: Vulnerable package scan
+        shell: pwsh
+        run: |
+          $out = dotnet package list --project ClaudeGuard.sln --vulnerable --include-transitive 2>&1 | Out-String
+          Write-Output $out
+          if ($out -match 'has the following vulnerable packages') { throw 'Vulnerable packages found' }
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-windows
+          path: TestResults
+          if-no-files-found: ignore
+
+  # The one-click installer and the install/uninstall scripts, really run on a
+  # disposable runner: install, upgrade, uninstall, leftovers, machine-wide settings.
+  installer:
+    name: Installer and scripts (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup not available" }
+          (Get-Item $iscc).VersionInfo.ProductVersion
+      - name: Install / upgrade / uninstall
+        shell: pwsh
+        run: ./scripts/ci/installer-lifecycle.ps1 -OutFile TestResults/installer-lifecycle.json
+      - name: Show results
+        if: always()
+        shell: pwsh
+        run: if (Test-Path TestResults/installer-lifecycle.json) { Get-Content TestResults/installer-lifecycle.json }
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-results
+          path: TestResults
+          if-no-files-found: ignore
