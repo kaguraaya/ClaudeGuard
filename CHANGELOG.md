@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - ClaudeGuard 0.3.1-beta (development)
+## [0.3.1-beta] - 2026-12-25
 
 ### Added (v0.3.1: first real use)
 
@@ -34,10 +34,19 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed (v0.3.1)
 
+- Control pipe: an elevated administrator was never recognised under the real service.
+  Under LocalSystem, `RunAsClient` failed with FileNotFoundException, and the admin ops
+  (rule-check, rule-check-retry, observe) were refused. They had only been verified with an
+  in-process server. The tray was not affected, because it changes settings through the
+  elevated CLI. The caller's token is now the only thing opened while impersonating, and a
+  refusal says how the caller was identified.
+- Settings file: the ACL is set before the file is moved into place. Before, the service
+  could read it in between, reject it, and ignore the change until the next write.
+
 - Lifecycle CI found the runner's subnet with `Get-NetIPConfiguration`, which threw on one
   runner. It now uses the default route.
 
-## [0.3.0-beta] - 2026-12-25
+## 0.3.0-beta (2026-12-25, not released on its own: released as part of 0.3.1-beta)
 
 ClaudeGuard is forked from ClaudeVpnGuardian 1.0.1 (`41d10b0`). The version line restarts
 at 0.1.0; entries below this one are the upstream project's history.
