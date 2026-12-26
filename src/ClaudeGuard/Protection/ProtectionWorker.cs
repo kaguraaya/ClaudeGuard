@@ -238,7 +238,7 @@ public sealed class ProtectionWorker : BackgroundService
         using var lockRepair = new Debouncer(TimeSpan.FromMilliseconds(200), () => controller.RepairLockAsync("filter change", stoppingToken));
         using var watcher = WfpFilterWatcher.Start(watcherEngine, _keys.Provider, _ =>
         {
-            Trigger("filter-change");
+            Trigger(IncidentTracker.FilterChange);
             lockRepair.Signal();
         });
 
@@ -507,6 +507,7 @@ public sealed class ProtectionWorker : BackgroundService
             {
                 _logger.LogWarning("Control: {Change}", m);
                 Timeline.Write("control", new JsonObject { ["change"] = ControlAuditForTimeline(m) });
+                _incidents?.OnTrigger(DateTime.UtcNow, "control", ControlAuditForTimeline(m));
             },
             mark: label =>
             {

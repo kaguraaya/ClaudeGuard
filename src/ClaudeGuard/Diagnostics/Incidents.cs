@@ -64,9 +64,18 @@ public sealed class IncidentTracker(Action<string>? log = null)
     {
         lock (_gate)
         {
-            _triggers.Add((utc, kind, detail));
-            _triggers.RemoveAll(t => utc - t.At > TriggerLookback);
-            _open?.Actions.AddIfRoom(new JsonObject { ["afterMs"] = Ms(_open.StartUtc, utc), ["trigger"] = kind, ["detail"] = detail });
+            // A WFP filter change is mostly ClaudeGuard's own permit or block being written: it is
+            // kept as an action (it also shows a lock repair) but never named as the likely trigger.
+            if (kind != FilterChange)
+            {
+                _triggers.Add((utc, kind, detail));
+                _triggers.RemoveAll(t => utc - t.At > TriggerLookback);
+            }
+
+            if (_open is { } i)
+            {
+                AddAction(i, utc, "trigger", detail is null ? kind : $"{kind}: {detail}");
+            }
         }
     }
 
@@ -75,7 +84,10 @@ public sealed class IncidentTracker(Action<string>? log = null)
     {
         lock (_gate)
         {
-            _open?.Actions.AddIfRoom(new JsonObject { ["afterMs"] = Ms(_open.StartUtc, utc), ["engine"] = message });
+            if (_open is { } i)
+            {
+                AddAction(i, utc, "engine", message);
+            }
         }
     }
 
@@ -197,7 +209,8 @@ public sealed class IncidentTracker(Action<string>? log = null)
             Situation = situation,
         };
         var trigger = _triggers.LastOrDefault(t => utc - t.At <= TriggerLookback && t.At <= utc);
-        var relapse = _lastEndUtc is { } end && utc - end <= RelapseWindow ? _lastEndId : (int?)null;
+        // A block the user asked for is not a relapse, whatever came before it.
+        var relapse = i.Category != "user" && _lastEndUtc is { } end && utc - end <= RelapseWindow ? _lastEndId : (int?)null;
         Timeline.Write("incident-start", new JsonObject
         {
             ["id"] = i.Id,
@@ -240,6 +253,21 @@ public sealed class IncidentTracker(Action<string>? log = null)
             _lastEndUtc = utc;
             _lastEndId = i.Id;
         }
+    }
+
+    public const string FilterChange = "filter-change";
+
+    /// <summary>Adds an action; the same action again right after is counted, not repeated.</summary>
+    private static void AddAction(Incident i, DateTime utc, string key, string text)
+    {
+        if (i.Actions.Count > 0 && i.Actions[^1] is JsonObject last && last[key] is JsonValue v && v.GetValue<string>() == text)
+        {
+            last["times"] = (last["times"]?.GetValue<int>() ?? 1) + 1;
+            last["lastAfterMs"] = Ms(i.StartUtc, utc);
+            return;
+        }
+
+        i.Actions.AddIfRoom(new JsonObject { ["afterMs"] = Ms(i.StartUtc, utc), [key] = text });
     }
 
     public static string Category(string cause) => cause switch

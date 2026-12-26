@@ -156,6 +156,11 @@ public sealed class FactsRecorder
                 }
 
                 var addresses = props.UnicastAddresses.Select(u => u.Address).ToList();
+                if (addresses.Count == 0)
+                {
+                    continue; // filter and switch layers of an adapter: no address, nothing routes over them
+                }
+
                 result.Add(new JsonObject
                 {
                     ["label"] = $"{nic.NetworkInterfaceType} '{nic.Description}'",

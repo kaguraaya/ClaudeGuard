@@ -72,7 +72,7 @@ public sealed class IncidentTests : IDisposable
         Assert.Equal("recovered", end["outcome"]!.GetValue<string>());
         Assert.Equal(4800, end["durationMs"]!.GetValue<long>());
         Assert.Contains(end["actions"]!.AsArray(), a => a!["engine"]?.GetValue<string>() == "Permit revoked (path owner exited)");
-        Assert.Contains(end["actions"]!.AsArray(), a => a!["trigger"]?.GetValue<string>() == "core-start");
+        Assert.Contains(end["actions"]!.AsArray(), a => a!["trigger"]?.GetValue<string>() == "core-start: mihomo");
         Assert.Equal("blocked (direct-routing)", end["causes"]![0]!["situation"]!.GetValue<string>());
         Assert.Contains(_log, l => l.Contains("recovered after 4800 ms", StringComparison.Ordinal));
 
@@ -80,6 +80,24 @@ public sealed class IncidentTests : IDisposable
         var item = Assert.Single(summary["incidents"]!["items"]!.AsArray())!;
         Assert.Equal("recovered", item["outcome"]!.GetValue<string>());
         Assert.Equal(1, summary["incidents"]!["byKind"]![BlockCause.NoVerifiedPath]!["recovered"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void OwnFilterChanges_AreNeverTheLikelyTrigger_AndRepeatsAreCounted()
+    {
+        var t = new IncidentTracker();
+        t.OnServiceStart(T0, "clean");
+        t.OnDecision(Permitted(), T0);
+        t.OnTrigger(T0.AddSeconds(10), "control", "emergency block engaged");
+        t.OnTrigger(T0.AddSeconds(10.01), IncidentTracker.FilterChange);
+        t.OnDecision(Blocked(WithheldReason.Hold), T0.AddSeconds(10.02));
+        t.OnTrigger(T0.AddSeconds(11), IncidentTracker.FilterChange);
+        t.OnTrigger(T0.AddSeconds(11.1), IncidentTracker.FilterChange);
+        t.OnTrigger(T0.AddSeconds(11.2), IncidentTracker.FilterChange);
+        t.OnDecision(Permitted(), T0.AddSeconds(12));
+        Assert.Equal("control", Assert.Single(Events("incident-start"))["likelyTrigger"]!["kind"]!.GetValue<string>());
+        var action = Assert.Single(Assert.Single(Events("incident-end"))["actions"]!.AsArray())!;
+        Assert.Equal(3, action["times"]!.GetValue<int>());
     }
 
     [Fact]
@@ -93,12 +111,16 @@ public sealed class IncidentTests : IDisposable
         t.OnDecision(Blocked(WithheldReason.Hold), T0.AddSeconds(30));
         var starts = Events("incident-start");
         Assert.Equal(2, starts.Count);
-        Assert.Equal(starts[0]["id"]!.GetValue<int>(), starts[1]["relapseOf"]!.GetValue<int>());
         Assert.Equal("user", starts[1]["category"]!.GetValue<string>());
+        Assert.Null(starts[1]["relapseOf"]); // the user's own block is not a relapse
+        t.OnDecision(Permitted(), T0.AddSeconds(35));
+        t.OnDecision(Blocked(), T0.AddSeconds(36));
+        Assert.Equal(2, Events("incident-start")[2]["relapseOf"]!.GetValue<int>());
+        t.OnDecision(Blocked(WithheldReason.Hold), T0.AddSeconds(37));
         t.OnServiceStop(T0.AddSeconds(40));
         var open = Assert.Single(Events("incident-open-at-stop"));
-        Assert.Equal(10000, open["openForMs"]!.GetValue<long>());
-        Assert.Equal("still open when the service stopped", TimelineSummary.Build(Timeline.ReadAll())["incidents"]!["items"]![1]!["outcome"]!.GetValue<string>());
+        Assert.Equal(4000, open["openForMs"]!.GetValue<long>());
+        Assert.Equal("still open when the service stopped", TimelineSummary.Build(Timeline.ReadAll())["incidents"]!["items"]![2]!["outcome"]!.GetValue<string>());
     }
 
     [Fact]
