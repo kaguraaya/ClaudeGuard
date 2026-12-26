@@ -19,6 +19,20 @@ change, sleep and wake, a proxy core start), and which way Claude's own connecti
 actually went (the TUN, the local proxy port, or another network interface). The final
 report carries this timeline and a summary, so you do not need to write anything down.
 
+## The whole round at a glance
+
+Download from <https://github.com/kaguraaya/ClaudeGuard/releases>: take the latest pre-release (now v0.3.2-beta), `ClaudeGuardSetup-<version>.exe` and `SHA256SUMS.txt`.
+
+| Step | Your time | Total time | What to do | Best done meanwhile |
+|---|---|---|---|---|
+| 0. Install | about 10 min | 10 min | Check the hash, install the .NET 10 Desktop Runtime if needed, run the installer, choose the network form when asked | Set your proxy client up as usual and make sure Claude works normally first |
+| 1a. Observe: the steps | about 40 min | about 40 min | Start observe mode for 8 hours, do O1–O12, marking each step in the tray first, about 30 s apart | Really use Claude at each step (ask a question, have Claude Code do a small task), so there is connection data |
+| 1b. Observe: normal use | 0 | rest of the 8 hours | Nothing | Work as usual, ideally including a sleep or a night; anything odd: **Something looked wrong just now** |
+| 2. Protect | about 10 min | at least 1 day (24 h) | Protection comes back when observe mode ends; do P1–P5, marking each first | Use Claude and other programs as usual; if blocked wrongly, mark it first, then undo as below |
+| 3. Report | about 5 min | 5 min | Create the diagnostics report from the tray (accept the admin prompt), read it, send it | Rename the adapter names (for example to "Wi-Fi") first if you prefer |
+
+In total: about 1 hour of your time over about 1.5 days. You can stop or undo at any point, as below.
+
 ## Before you start: how to undo anything
 
 | Situation | What to do |
@@ -34,7 +48,7 @@ without ClaudeGuard.
 
 ## 0. Install
 
-1. Download `ClaudeGuardSetup-<version>.exe` and `SHA256SUMS.txt` from the release page.
+1. Download `ClaudeGuardSetup-<version>.exe` and `SHA256SUMS.txt` of the latest pre-release from the [release page](https://github.com/kaguraaya/ClaudeGuard/releases).
 2. Check the hash in PowerShell. The output must match the line in `SHA256SUMS.txt`:
    `(Get-FileHash .\ClaudeGuardSetup-<version>.exe -Algorithm SHA256).Hash.ToLower()`
 3. Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)

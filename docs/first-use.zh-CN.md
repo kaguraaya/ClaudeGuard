@@ -11,6 +11,20 @@ ClaudeGuard 目前只经过自动化 CI 测试，还没有在真实桌面上配�
 
 整个过程中，ClaudeGuard 会把以下内容记进一条时间线：它的每次判断、触发判断的事件（网络变化、睡眠唤醒、代理核心启动等），以及 Claude 自己的连接实际走了哪条路（TUN、本地代理端口，还是其他网卡）。最后生成的报告会附上这条时间线和汇总结果，所以不需要你手动记录。
 
+## 全程一览
+
+下载地址：<https://github.com/kaguraaya/ClaudeGuard/releases>，选最新的预发布版（目前是 v0.3.2-beta），下载 `ClaudeGuardSetup-<版本>.exe` 和 `SHA256SUMS.txt`。
+
+| 步骤 | 需要你操作的时间 | 总时长 | 做什么 | 这段时间最好做些什么 |
+|---|---|---|---|---|
+| 0. 安装 | 约 10 分钟 | 10 分钟 | 校验哈希，安装 .NET 10 桌面运行时（如果没有），运行安装包，在首次弹窗里选网络形式 | 先把代理客户端设成平时的样子，确认 Claude 本来能正常用 |
+| 1a. 观察：逐项操作 | 约 40 分钟 | 约 40 分钟 | 开启 8 小时观察模式，按 O1–O12 逐项操作，每项前先在托盘点标记，每项之间隔约 30 秒 | 每项都真的用一下 Claude（问一句话、让 Claude Code 做件小事），这样才有连接数据 |
+| 1b. 观察：照常使用 | 0 | 8 小时内的剩余时间 | 不用管它 | 正常工作，最好包括一次睡眠或通宵；觉得不对就点 **Something looked wrong just now** |
+| 2. 保护 | 约 10 分钟 | 至少 1 天（24 小时） | 观察到期后自动进入保护；按 P1–P5 逐项操作，同样先点标记 | 照常使用 Claude 和其他程序；被误拦时先点 **Something looked wrong just now**，再用下面的撤销方法 |
+| 3. 报告 | 约 5 分钟 | 5 分钟 | 托盘生成诊断报告（同意管理员确认），通读一遍后发给我 | 不放心的话，把网卡名称改成“Wi-Fi”之类再发 |
+
+合计：你实际操作约 1 小时，整个过程约 1.5 天。任何一步都可以随时停下或撤销，方法见下表。
+
 ## 开始前：如何撤销
 
 | 情况 | 操作 |
@@ -24,7 +38,7 @@ ClaudeGuard 不会结束 Claude，不会修改你的代理设置，也不会改�
 
 ## 0. 安装
 
-1. 从 Release 页面下载 `ClaudeGuardSetup-<版本>.exe` 和 `SHA256SUMS.txt`。
+1. 从 [Release 页面](https://github.com/kaguraaya/ClaudeGuard/releases) 下载最新预发布版的 `ClaudeGuardSetup-<版本>.exe` 和 `SHA256SUMS.txt`。
 2. 在 PowerShell 中校验哈希，结果必须与 `SHA256SUMS.txt` 中对应的那一行一致：
    `(Get-FileHash .\ClaudeGuardSetup-<版本>.exe -Algorithm SHA256).Hash.ToLower()`
 3. 如果没有 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)，先安装它，再以管理员身份运行安装包。安装包尚未签名，SmartScreen 会提示警告。
