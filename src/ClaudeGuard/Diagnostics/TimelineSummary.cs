@@ -149,14 +149,31 @@ public static class TimelineSummary
     /// </summary>
     private static JsonObject Incidents(List<(DateTime At, JsonObject E)> list)
     {
-        var starts = list.Where(x => Kind(x.E) == "incident-start").ToList();
-        var ends = list.Where(x => Kind(x.E) is "incident-end" or "incident-open-at-stop").ToDictionary(x => Int(x.E["id"]) ?? -1, x => x);
+        // Incident ids restart at 1 with each service run: pair by (run, id).
+        var starts = new List<(int Run, (DateTime At, JsonObject E) S)>();
+        var ends = new Dictionary<(int, int), (DateTime At, JsonObject E)>();
+        var run = 0;
+        foreach (var x in list)
+        {
+            switch (Kind(x.E))
+            {
+                case "service-start":
+                    run++;
+                    break;
+                case "incident-start":
+                    starts.Add((run, x));
+                    break;
+                case "incident-end" or "incident-open-at-stop":
+                    ends.TryAdd((run, Int(x.E["id"]) ?? -1), x);
+                    break;
+            }
+        }
         var items = new JsonArray();
         var byKind = new Dictionary<string, List<(bool Recovered, double? Ms, bool Relapse)>>(StringComparer.Ordinal);
-        foreach (var start in starts)
+        foreach (var (startRun, start) in starts)
         {
             var id = Int(start.E["id"]) ?? -1;
-            ends.TryGetValue(id, out var end);
+            ends.TryGetValue((startRun, id), out var end);
             var recovered = end.E is not null && Kind(end.E) == "incident-end";
             var stopAt = end.E is not null ? end.At : list[^1].At;
             var during = list.Where(x => x.At >= start.At && x.At <= stopAt && Kind(x.E) == "conn").ToList();
@@ -166,7 +183,7 @@ public static class TimelineSummary
             var duration = recovered && end.E!["durationMs"] is JsonValue dv && dv.TryGetValue<long>(out var dms) ? dms : (long?)null;
             items.Add(new JsonObject
             {
-                ["id"] = id,
+                ["id"] = $"{startRun}.{id}",
                 ["kind"] = kind,
                 ["category"] = Str(start.E["category"]),
                 ["observing"] = start.E["observing"]?.DeepClone(),

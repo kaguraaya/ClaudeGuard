@@ -102,6 +102,24 @@ public sealed class IncidentTests : IDisposable
     }
 
     [Fact]
+    public void IncidentIds_RestartWithEachServiceRun_AndTheSummaryPairsThemPerRun()
+    {
+        for (var run = 0; run < 2; run++)
+        {
+            Timeline.Write("service-start");
+            var t = new IncidentTracker();
+            t.OnServiceStart(T0, "clean");
+            t.OnDecision(Permitted(), T0);
+            t.OnDecision(Blocked(), T0.AddSeconds(5));
+            t.OnDecision(Permitted(), T0.AddSeconds(6 + run));
+        }
+
+        var items = TimelineSummary.Build(Timeline.ReadAll())["incidents"]!["items"]!.AsArray();
+        Assert.Equal(["1.1", "2.1"], items.Select(i => i!["id"]!.GetValue<string>()));
+        Assert.Equal([1000L, 2000L], items.Select(i => i!["durationMs"]!.GetValue<long>()));
+    }
+
+    [Fact]
     public void AfterACrash_TheBlockedStartIsAnIncident()
     {
         var t = new IncidentTracker();

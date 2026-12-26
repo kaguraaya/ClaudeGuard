@@ -205,7 +205,16 @@ public static partial class DiagnosticReport
 
         if (timeline is not null)
         {
-            report["timelineSummary"] = Scrub(TimelineSummary.Build(timeline));
+            try
+            {
+                report["timelineSummary"] = Scrub(TimelineSummary.Build(timeline));
+            }
+#pragma warning disable CA1031 // The summary is a convenience: a bug in it must not cost the report; the raw timeline follows.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                report["timelineSummary"] = new JsonObject { ["problem"] = $"summary failed ({ex.GetType().Name}: {ex.Message}); the raw timeline is below" };
+            }
             report["timeline"] = new JsonArray([.. timeline.Select(e => Scrub(e))]);
         }
 
