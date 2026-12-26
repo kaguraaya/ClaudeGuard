@@ -66,7 +66,8 @@ public sealed class TimelineTests : IDisposable
     public void TheFile_IsBounded_TwoGenerationsAtMost()
     {
         var big = new string('x', 10_000);
-        for (var i = 0; i < 250; i++)
+        var n = (int)(Timeline.MaxBytes * 2.2 / 10_000);
+        for (var i = 0; i < n; i++)
         {
             Timeline.Write("conn", new JsonObject { ["pad"] = big, ["i"] = i });
         }
@@ -74,9 +75,9 @@ public sealed class TimelineTests : IDisposable
         Assert.True(new FileInfo(Timeline.FilePath).Length <= Timeline.MaxBytes);
         Assert.True(File.Exists(Timeline.PreviousPath));
         var all = Timeline.ReadAll();
-        Assert.Equal(249, all[^1]["i"]!.GetValue<int>()); // newest kept, oldest dropped
-        Assert.True(all.Count < 250);
-        Assert.Equal(Enumerable.Range(250 - all.Count, all.Count), all.Select(e => e["i"]!.GetValue<int>())); // in order
+        Assert.Equal(n - 1, all[^1]["i"]!.GetValue<int>()); // newest kept, oldest dropped
+        Assert.True(all.Count < n);
+        Assert.Equal(Enumerable.Range(n - all.Count, all.Count), all.Select(e => e["i"]!.GetValue<int>())); // in order
     }
 
     [Fact]

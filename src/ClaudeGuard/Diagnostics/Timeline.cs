@@ -20,7 +20,7 @@ namespace ClaudeGuard.Diagnostics;
 /// </summary>
 public static class Timeline
 {
-    public const long MaxBytes = 1024 * 1024;
+    public const long MaxBytes = 4 * 1024 * 1024;
 
     private static readonly Lock Gate = new();
     private static readonly Dictionary<string, (DateTime Last, int Suppressed)> Rates = new(StringComparer.Ordinal);

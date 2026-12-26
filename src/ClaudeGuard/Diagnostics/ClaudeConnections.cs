@@ -185,6 +185,9 @@ public sealed class ClaudeConnectionSampler(
 
     public void InterfacesChanged() => _interfaces = null;
 
+    /// <summary>Called with every sample (the incident tracker watches off-path connections).</summary>
+    public Action<ClaudeConnections.Sample, ProtectionStatus>? OnSample { get; init; }
+
     /// <summary>Called every 10 s; samples every tick in observe mode, every third tick otherwise.</summary>
     public void Tick()
     {
@@ -229,6 +232,7 @@ public sealed class ClaudeConnectionSampler(
             sample = ClaudeConnections.Classify(rows, PathOf, appSet, _interfaces, verified, proxyPorts);
         }
 
+        OnSample?.Invoke(sample, current);
         var now = DateTime.UtcNow;
         var wouldPermit = current.Evidence.Observed?.WouldPermit;
         if (sample.Signature != _lastSignature || (!sample.Empty && now - _lastWrittenUtc >= SummaryInterval))

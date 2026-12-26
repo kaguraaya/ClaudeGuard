@@ -75,6 +75,9 @@ public sealed class AdapterPathVerifier : IPathVerifier
         _ruleCheckOverride = ruleCheckOverride ?? (() => (UserSettings.RuleCheck(out var problem), problem));
     }
 
+    /// <summary>The proxy observations of the latest verification (for the first-use facts snapshot).</summary>
+    public IReadOnlyList<ProxyObservation> LastObservations { get; private set; } = [];
+
     public async Task<PathEvidence> VerifyAsync(CancellationToken cancellationToken)
     {
         var options = _options();
@@ -95,6 +98,7 @@ public sealed class AdapterPathVerifier : IPathVerifier
         var (custom, customProblem) = CustomCoreSpec.From(options.CustomCore);
         var snapshot = _snapshot(custom?.ProcessName);
         var observations = await ProxyObserver.ObserveAsync(snapshot, _probe, _readV2rayN, cancellationToken, request, custom).ConfigureAwait(false);
+        LastObservations = observations;
         var ttl = TimeSpan.FromSeconds(Math.Clamp(options.EvidenceTtlSeconds, 2, 60));
         var (blocks, ruleNotes) = EvaluateRules(mode, observations);
         if (settingsProblem is not null)

@@ -282,12 +282,28 @@ try {
         @($tl | Where-Object { $_.k -eq "decision" -and $_.observe -and $_.observe.wouldPermit -eq $true }).Count -gt 0 -and
         @($tl | Where-Object { $_.k -eq "mark" -and $_.label -eq "O6: quit the proxy client" }).Count -eq 1 -and
         @($tl | Where-Object { $_.k -eq "control" -and $_.change -match "OBSERVE MODE STARTED" }).Count -gt 0) ($kinds -join ",")
+    # Incidents (D-062): the emergency block (user) and Require=Tun (policy) earlier in this run
+    # each opened an incident and closed it when the path was permitted again.
+    # (The first one stays open across the service restart made while held: it is written as
+    # incident-open-at-stop. The one made in observe mode ends with the release.)
+    $userIds = @($tl | Where-Object { $_.k -eq "incident-start" -and $_.category -eq "user" -and $_.kind -eq "held" } | ForEach-Object { $_.id })
+    $userIncident = $userIds.Count -gt 0
+    $userEnd = @($tl | Where-Object { $_.k -eq "incident-end" -and $userIds -contains $_.id }) | Select-Object -First 1
+    Check "incidents: an emergency block opened a 'user' incident that closed as recovered, with the engine's actions" ($userIncident -and $userEnd -and $userEnd.outcome -eq "recovered" -and $userEnd.durationMs -gt 0 -and @($userEnd.actions).Count -gt 0) (@($tl | Where-Object { $_.k -like "incident-*" }) | ConvertTo-Json -Depth 6 -Compress)
+    Check "incidents: an incident open at a service stop is written as such" (@($tl | Where-Object { $_.k -eq "incident-open-at-stop" -and $userIds -contains $_.id }).Count -gt 0) ""
+    Check "incidents: Require=Tun opened a 'policy' incident (not-approved)" (@($tl | Where-Object { $_.k -eq "incident-start" -and $_.category -eq "policy" -and $_.kind -eq "not-approved" }).Count -gt 0) (@($tl | Where-Object { $_.k -eq "incident-start" }) | ConvertTo-Json -Depth 4 -Compress)
+    Check "timeline: startup readiness, facts snapshots (network, enforcement) and warnings are recorded" (
+        @($tl | Where-Object { $_.k -eq "startup-ready" -and $_.msSinceServiceStart -ge 0 }).Count -gt 0 -and
+        @($tl | Where-Object { $_.k -eq "facts" -and @($_.network).Count -gt 0 -and $_.enforcement.allAppsBlocked -eq $true }).Count -gt 0 -and
+        @($tl | Where-Object { $_.k -eq "log" -and $_.level -eq "Warning" }).Count -gt 0 -and
+        @($tl | Where-Object { $_.k -eq "engine" }).Count -gt 0) ($kinds -join ",")
     $raw = Get-Content $timelineFile -Raw
     Check "timeline: no full path, user name or IP address in it" ($raw -notmatch '[A-Za-z]:\\\\' -and $raw -notmatch '127\.0\.0\.1' -and $raw -notmatch [regex]::Escape($env:USERNAME)) (($raw -split "`n" | Select-Object -Last 5) -join " ")
     $diag = (& $Exe --feedback-report) -join "`n"
     $diagOk = $LASTEXITCODE -eq 0
     $diagJson = try { $diag | ConvertFrom-Json } catch { $null }
     Check "feedback report: whitelisted report, no full path or address (exit 0)" ($diagOk -and $diagJson -and $diagJson.status.state -eq "Observing" -and $diag -notmatch '[A-Za-z]:\\\\' -and $diag -notmatch '127\.0\.0\.1') $diag
+    Check "feedback report: the summary lists incidents with outcomes, facts and warnings" ($diagJson -and $diagJson.timelineSummary.incidents.count -gt 0 -and @($diagJson.timelineSummary.incidents.items | Where-Object { $_.outcome -eq "recovered" }).Count -gt 0 -and $diagJson.timelineSummary.facts.snapshots -gt 0 -and $diagJson.timelineSummary.warningsAndErrors.count -gt 0) (($diagJson.timelineSummary.incidents.byKind | ConvertTo-Json -Depth 4 -Compress))
     Check "feedback report: carries the timeline summary (the step mark), version facts and the service log" ($diagJson -and @($diagJson.timelineSummary.marks | Where-Object { $_.label -eq "O6: quit the proxy client" }).Count -eq 1 -and $diagJson.environment.dotnet -and $diagJson.serviceLog.lines -gt 0 -and @($diagJson.timeline).Count -gt 0) (($diagJson.timelineSummary | ConvertTo-Json -Depth 4 -Compress))
     $results.diagnoseReport = $diagJson | Select-Object -Property * -ExcludeProperty timeline
     $out = (& $Exe --observe stop) -join "`n"

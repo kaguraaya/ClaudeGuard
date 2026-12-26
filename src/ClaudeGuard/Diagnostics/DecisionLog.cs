@@ -57,15 +57,17 @@ public sealed class DecisionLog
         return (key, e);
     }
 
-    public void Record(ProtectionStatus status, int protectedApps)
+    /// <summary>Writes the event if the decision changed; returns whether it did.</summary>
+    public bool Record(ProtectionStatus status, int protectedApps)
     {
         var (key, e) = From(status, protectedApps);
         if (key == _lastKey)
         {
-            return;
+            return false;
         }
 
         _lastKey = key;
         Timeline.Write("decision", e);
+        return true;
     }
 }

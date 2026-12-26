@@ -117,6 +117,21 @@ public static class TimelineSummary
 
         summary["connectionClassesBySituation"] = new JsonObject(conns.Select(kv => KeyValuePair.Create(kv.Key,
             (JsonNode?)new JsonObject(kv.Value.OrderByDescending(x => x.Value).Select(x => KeyValuePair.Create(x.Key, (JsonNode?)x.Value))))));
+        summary["incidents"] = Incidents(list);
+        summary["facts"] = FactsSummary(list);
+        summary["warningsAndErrors"] = new JsonObject
+        {
+            ["count"] = list.Count(x => Kind(x.E) == "log"),
+            ["bySource"] = new JsonObject(list.Where(x => Kind(x.E) == "log").GroupBy(x => Str(x.E["source"]) ?? "?")
+                .OrderByDescending(g => g.Count()).Select(g => KeyValuePair.Create(g.Key, (JsonNode?)g.Count()))),
+        };
+        summary["startupReady"] = new JsonArray([.. list.Where(x => Kind(x.E) == "startup-ready").Select(x => (JsonNode)new JsonObject
+        {
+            ["utc"] = x.At.ToString("o"),
+            ["ms"] = x.E["msSinceServiceStart"]?.DeepClone(),
+            ["situation"] = Str(x.E["situation"]),
+            ["afterUncleanStop"] = Str(x.E["afterUncleanStop"]),
+        })]);
         summary["suspects"] = new JsonArray([.. list.Where(x => Kind(x.E) == "suspect").Select(x => (JsonNode)new JsonObject
         {
             ["utc"] = x.At.ToString("o"),
@@ -126,6 +141,111 @@ public static class TimelineSummary
         })]);
         return summary;
     }
+
+    /// <summary>
+    /// Every incident: what it was, what came just before, what ClaudeGuard did, how it ended,
+    /// how long it took, whether it came back within two minutes, and which way Claude's
+    /// connections went during it and right after. Plus totals per kind.
+    /// </summary>
+    private static JsonObject Incidents(List<(DateTime At, JsonObject E)> list)
+    {
+        var starts = list.Where(x => Kind(x.E) == "incident-start").ToList();
+        var ends = list.Where(x => Kind(x.E) is "incident-end" or "incident-open-at-stop").ToDictionary(x => Int(x.E["id"]) ?? -1, x => x);
+        var items = new JsonArray();
+        var byKind = new Dictionary<string, List<(bool Recovered, double? Ms, bool Relapse)>>(StringComparer.Ordinal);
+        foreach (var start in starts)
+        {
+            var id = Int(start.E["id"]) ?? -1;
+            ends.TryGetValue(id, out var end);
+            var recovered = end.E is not null && Kind(end.E) == "incident-end";
+            var stopAt = end.E is not null ? end.At : list[^1].At;
+            var during = list.Where(x => x.At >= start.At && x.At <= stopAt && Kind(x.E) == "conn").ToList();
+            var after = recovered ? list.FirstOrDefault(x => x.At > end.At && x.At <= end.At + IncidentTracker.RelapseWindow && Kind(x.E) == "conn") : default;
+            var relapse = start.E["relapseOf"] is JsonValue;
+            var kind = Str(start.E["kind"]) ?? "?";
+            var duration = recovered && end.E!["durationMs"] is JsonValue dv && dv.TryGetValue<long>(out var dms) ? dms : (long?)null;
+            items.Add(new JsonObject
+            {
+                ["id"] = id,
+                ["kind"] = kind,
+                ["category"] = Str(start.E["category"]),
+                ["observing"] = start.E["observing"]?.DeepClone(),
+                ["startUtc"] = start.At.ToString("o"),
+                ["situation"] = Str(start.E["situation"]),
+                ["reason"] = Str(start.E["reason"]),
+                ["likelyTrigger"] = start.E["likelyTrigger"]?.DeepClone(),
+                ["relapseOf"] = start.E["relapseOf"]?.DeepClone(),
+                ["outcome"] = recovered ? "recovered" : end.E is not null ? "still open when the service stopped" : "still open at the end of the timeline",
+                ["durationMs"] = duration,
+                ["situationAfter"] = end.E is null ? null : Str(end.E["situationAfter"]),
+                ["causes"] = end.E?["causes"]?.DeepClone(),
+                ["actions"] = end.E?["actions"]?.DeepClone(),
+                ["claudeConnectionsDuring"] = during.Count == 0 ? null : string.Join(" | ", during.Select(c => Classes(c.E)).Distinct()),
+                ["claudeConnectionsAfter"] = after.E is null ? null : Classes(after.E),
+            });
+            if (!byKind.TryGetValue(kind, out var stats))
+            {
+                byKind[kind] = stats = [];
+            }
+
+            stats.Add((recovered, duration, relapse));
+        }
+
+        return new JsonObject
+        {
+            ["count"] = starts.Count,
+            ["byKind"] = new JsonObject(byKind.OrderByDescending(kv => kv.Value.Count).Select(kv =>
+            {
+                var ms = kv.Value.Where(v => v.Ms is not null).Select(v => v.Ms!.Value).OrderBy(v => v).ToList();
+                return KeyValuePair.Create(kv.Key, (JsonNode?)new JsonObject
+                {
+                    ["count"] = kv.Value.Count,
+                    ["recovered"] = kv.Value.Count(v => v.Recovered),
+                    ["open"] = kv.Value.Count(v => !v.Recovered),
+                    ["relapses"] = kv.Value.Count(v => v.Relapse),
+                    ["p50Ms"] = ms.Count == 0 ? null : ms[ms.Count / 2],
+                    ["maxMs"] = ms.Count == 0 ? null : ms[^1],
+                });
+            })),
+            ["items"] = items,
+        };
+    }
+
+    /// <summary>The latest facts snapshot, and every proxy client / core version and interface seen over the whole timeline.</summary>
+    private static JsonObject? FactsSummary(List<(DateTime At, JsonObject E)> list)
+    {
+        var all = list.Where(x => Kind(x.E) == "facts").ToList();
+        if (all.Count == 0)
+        {
+            return null;
+        }
+
+        var versions = new SortedSet<string>(StringComparer.Ordinal);
+        var interfaces = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (_, f) in all)
+        {
+            foreach (var p in f["proxies"] as JsonArray ?? [])
+            {
+                var cores = string.Join(", ", (p?["cores"] as JsonArray ?? []).Select(c => $"{Str(c?["name"])} {Str(c?["version"])}"));
+                versions.Add($"{Str(p?["client"])} {Str(p?["clientVersion"])} [{cores}] {Str(p?["combination"])}, mode {Str(p?["controller"]?["mode"])}");
+            }
+
+            foreach (var n in f["network"] as JsonArray ?? [])
+            {
+                interfaces.Add(Str(n?["label"]) ?? "?");
+            }
+        }
+
+        return new JsonObject
+        {
+            ["snapshots"] = all.Count,
+            ["proxyClientsSeen"] = new JsonArray([.. versions.Select(v => (JsonNode?)v)]),
+            ["interfacesSeen"] = new JsonArray([.. interfaces.Select(v => (JsonNode?)v)]),
+            ["latest"] = all[^1].E.DeepClone(),
+        };
+    }
+
+    private static int? Int(JsonNode? n) => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
 
     /// <summary>"Observing, would permit loopback proxy port 7897" / "Blocked (proxy-direct)" / "PathPermitted: interface LUID 1A".</summary>
     public static string Situation(JsonObject decision)

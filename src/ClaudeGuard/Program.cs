@@ -210,7 +210,9 @@ var loggerConfig = new LoggerConfiguration()
         fileSizeLimitBytes: 2 * 1024 * 1024,
         rollOnFileSizeLimit: true,
         retainedFileCountLimit: 31,
-        restrictedToMinimumLevel: LogEventLevel.Information);
+        restrictedToMinimumLevel: LogEventLevel.Information)
+    // First-use timeline (D-062): warnings and errors next to the decisions and incidents.
+    .WriteTo.Sink(new ClaudeGuard.Diagnostics.TimelineSink(), LogEventLevel.Warning);
 
 try
 {

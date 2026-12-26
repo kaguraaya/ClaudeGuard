@@ -41,6 +41,19 @@ public sealed class ProtectionWorker : BackgroundService
         var options = _options.CurrentValue;
         var registry = new AppRegistry(options.ProtectedApps);
         var previousRun = ProtectionFiles.ReadJournal();
+        var incidents = _incidents = new IncidentTracker(m => _logger.LogInformation("{Message}", m));
+        void Engine(string source, string message)
+        {
+            _logger.LogInformation("{Message}", message);
+            Timeline.Write("engine", new JsonObject { ["source"] = source, ["message"] = message });
+            incidents.OnEngine(DateTime.UtcNow, message);
+        }
+
+        void Trigger(string kind, string? detail = null)
+        {
+            Timeline.Trigger(kind, detail is null ? null : new JsonObject { ["detail"] = detail });
+            incidents.OnTrigger(DateTime.UtcNow, kind, detail);
+        }
         var notes = new List<string>();
         var residue = ProtectionFiles.LegacyResidue();
         if (residue.Count > 0)
@@ -61,7 +74,7 @@ public sealed class ProtectionWorker : BackgroundService
                 ClaudeAppDiscovery.ForSystem(options.Discovery),
                 registry,
                 change => ApplyAppChangeAsync(change, registry, controllerRef, enforcementRef, stoppingToken),
-                m => _logger.LogInformation("{Message}", m));
+                m => Engine("apps", m));
             monitor.Start();
             notes.Add("Claude discovery is on (Protection:Discovery:Enabled): installed Claude Desktop / Claude Code executables are protected automatically.");
         }
@@ -88,12 +101,16 @@ public sealed class ProtectionWorker : BackgroundService
             options.BlockInbound,
             options.HeartbeatMinutes);
 
+        var previousStop = previousRun.LastStartUtc is null ? "first start"
+            : previousRun.LastCleanStopUtc >= previousRun.LastStartUtc ? "clean" : "not clean (crash, power loss or killed)";
+        incidents.OnServiceStart(startedUtc, previousStop);
         Timeline.Write("service-start", new JsonObject
         {
             ["version"] = DiagnosticReport.Version(),
             ["windows"] = EnvironmentInfo.Windows(),
-            ["previousStop"] = previousRun.LastStartUtc is null ? "first start"
-                : previousRun.LastCleanStopUtc >= previousRun.LastStartUtc ? "clean" : "not clean (crash, power loss or killed)",
+            ["previousStop"] = previousStop,
+            ["previousStartUtc"] = previousRun.LastStartUtc?.ToString("o"),
+            ["previousCleanStopUtc"] = previousRun.LastCleanStopUtc?.ToString("o"),
             ["require"] = options.Path.Require.ToString(),
             ["clients"] = options.Path.Clients.Count == 0 ? "all" : string.Join(",", options.Path.Clients),
             ["ruleCheck"] = (UserSettings.RuleCheck(out _) ?? options.Path.RuleCheck).ToString(),
@@ -108,24 +125,42 @@ public sealed class ProtectionWorker : BackgroundService
         enforcementRef = enforcement;
         ForgetRemovedApps(enforcement, [.. registry.Current, .. registry.Lingering]);
 
+        var adapterVerifier = new ClaudeGuard.Adapters.AdapterPathVerifier(() => _options.CurrentValue.Path, protectedApps: () => registry.Current);
         var controller = new ProtectionController(
             new WfpEnforcementAdapter(enforcement),
             new ClaudeGuard.Adapters.SelectingPathVerifier(
                 () => _options.CurrentValue.Path,
                 new ConfiguredPathVerifier(() => _options.CurrentValue.Path),
-                new ClaudeGuard.Adapters.AdapterPathVerifier(() => _options.CurrentValue.Path, protectedApps: () => registry.Current)),
+                adapterVerifier),
             apps,
             TimeSpan.FromMilliseconds(Math.Clamp(options.StabilityWindowMs, 0, 30_000)),
-            m => _logger.LogInformation("{Message}", m));
+            m => Engine("controller", m));
         using var reverify = new Debouncer(TimeSpan.FromMilliseconds(500), () => controller.ReevaluateAsync("network change", stoppingToken));
         using var ownerExit = new Debouncer(TimeSpan.Zero, () => controller.ReevaluateAsync("path owner exited", stoppingToken));
         using var owners = new OwnerWatch(() =>
         {
-            Timeline.Write("path-owner-exit");
+            Trigger("path-owner-exit");
             ownerExit.Signal();
         });
+        var facts = new FactsRecorder();
+        void RecordFacts()
+        {
+            try
+            {
+                facts.Record(FactsRecorder.Build(adapterVerifier.LastObservations, _latest?.Status, registry.Current, _options.CurrentValue), DateTime.UtcNow);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.Net.NetworkInformation.NetworkInformationException or IOException)
+            {
+                _logger.LogDebug(ex, "Facts snapshot skipped");
+            }
+        }
+
         var decisions = new DecisionLog();
-        var sampler = new ClaudeConnectionSampler(() => registry.Current, () => _latest?.Status, m => _logger.LogWarning("{Message}", m));
+        var sampler = new ClaudeConnectionSampler(() => registry.Current, () => _latest?.Status, m => _logger.LogWarning("{Message}", m))
+        {
+            OnSample = (sample, status) => incidents.OnConnections(DateTime.UtcNow, sample,
+                status.State == ProtectionState.PathPermitted || status.Evidence.Observed?.WouldPermit == true, IncidentTracker.Situation(status)),
+        };
         using var expiry = new ExpiryTimer(() => controller.ReevaluateAsync("evidence expired", stoppingToken));
         var wasObserving = false;
         controllerRef = controller;
@@ -134,7 +169,11 @@ public sealed class ProtectionWorker : BackgroundService
             IReadOnlyList<string> published = [.. notes, .. SettingsNotes(enforcement.BlockInbound), .. DiscoveryNotes(monitor, registry)];
             _latest = new LatestStatus(s, published);
             Publish(s, published);
-            decisions.Record(s, registry.Current.Count);
+            if (decisions.Record(s, registry.Current.Count))
+            {
+                incidents.OnDecision(s, DateTime.UtcNow);
+                RecordFacts();
+            }
             owners.Watch(s.Evidence.Owners);
             expiry.Schedule(s.Evidence.ExpiresUtc);
             var observing = s.Evidence.Observed is not null;
@@ -171,6 +210,7 @@ public sealed class ProtectionWorker : BackgroundService
                 await controller.RepairLockAsync("settings changed", stoppingToken).ConfigureAwait(false);
             }
 
+            incidents.OnTrigger(DateTime.UtcNow, "settings");
             Timeline.Write("settings", new JsonObject
             {
                 ["require"] = current.Path.Require.ToString(),
@@ -196,14 +236,18 @@ public sealed class ProtectionWorker : BackgroundService
 
         using var watcherEngine = WfpEngine.Open($"{_keys.DisplayName} watcher", dynamic: false);
         using var lockRepair = new Debouncer(TimeSpan.FromMilliseconds(200), () => controller.RepairLockAsync("filter change", stoppingToken));
-        using var watcher = WfpFilterWatcher.Start(watcherEngine, _keys.Provider, _ => lockRepair.Signal());
+        using var watcher = WfpFilterWatcher.Start(watcherEngine, _keys.Provider, _ =>
+        {
+            Trigger("filter-change");
+            lockRepair.Signal();
+        });
 
         using var loopback = new LoopbackGuard(
             enforcement,
             options.Loopback.ToOptions(),
             apps,
             () => controller.PermittedProxyPorts,
-            m => _logger.LogInformation("{Message}", m));
+            m => Engine("loopback", m));
         loopback.Start();
         if (loopback.Options.Mode == LoopbackMode.Balanced)
         {
@@ -215,7 +259,7 @@ public sealed class ProtectionWorker : BackgroundService
         NetworkNotifications? native = null;
         void OnNetwork()
         {
-            Timeline.Trigger("network");
+            Trigger("network");
             sampler.InterfacesChanged();
             reverify.Signal();
         }
@@ -257,13 +301,13 @@ public sealed class ProtectionWorker : BackgroundService
                 if (change == PowerChange.Resumed)
                 {
                     RunLog.CountResume();
-                    Timeline.Write("resume");
+                    Trigger("resume");
                     _logger.LogInformation("System resumed from sleep: re-verifying now");
                     resumed.Signal();
                 }
                 else
                 {
-                    Timeline.Write("suspend");
+                    Trigger("suspend");
                     _logger.LogInformation("System suspending: blocks stay in force while asleep");
                 }
             });
@@ -285,7 +329,7 @@ public sealed class ProtectionWorker : BackgroundService
             ClaudeGuard.Adapters.SystemSnapshot.InterestingNames,
             (_, name) =>
             {
-                Timeline.Trigger("core-start", new JsonObject { ["name"] = name });
+                Trigger("core-start", name);
                 coreStartedSoon.Signal();
                 coreStartedLate.Signal();
             },
@@ -296,6 +340,7 @@ public sealed class ProtectionWorker : BackgroundService
         }
 
         // First-use connection counts (D-061): their own 10 s loop, away from the watchdog.
+        var sampleTicks = 0;
         var sampling = Task.Run(async () =>
         {
             using var sampleTimer = new PeriodicTimer(TimeSpan.FromSeconds(10));
@@ -306,6 +351,10 @@ public sealed class ProtectionWorker : BackgroundService
                     try
                     {
                         sampler.Tick();
+                        if (++sampleTicks % 30 == 0)
+                        {
+                            RecordFacts(); // every 5 min it checks; it writes on a change or every 30 min
+                        }
                     }
                     catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NetworkInformationException or IOException)
                     {
@@ -357,7 +406,8 @@ public sealed class ProtectionWorker : BackgroundService
             ProtectionFiles.WriteJournal(journal);
             LogHeartbeat(startedUtc);
             await sampling.ConfigureAwait(false);
-            Timeline.Write("service-stop", new JsonObject { ["state"] = _latest?.Status.State.ToString() });
+            incidents.OnServiceStop(DateTime.UtcNow);
+            Timeline.Write("service-stop", new JsonObject { ["state"] = _latest?.Status.State.ToString(), ["upMinutes"] = Math.Round((DateTime.UtcNow - startedUtc).TotalMinutes, 1) });
             _logger.LogInformation("WFP backend stopping: permits are released with the dynamic session, blocks stay in force");
         }
     }
@@ -379,6 +429,7 @@ public sealed class ProtectionWorker : BackgroundService
             _logger.LogInformation("Claude executable registered: {App}", added);
         }
 
+        _incidents?.OnTrigger(DateTime.UtcNow, "apps", string.Join(", ", change.Added.Select(Path.GetFileName)));
         Timeline.Write("apps", new JsonObject
         {
             ["added"] = EnvironmentInfo.Apps(change.Added),
@@ -459,6 +510,7 @@ public sealed class ProtectionWorker : BackgroundService
             },
             mark: label =>
             {
+                _incidents?.OnTrigger(DateTime.UtcNow, "mark", label);
                 _logger.LogInformation("First-use step mark: {Label}", label);
                 Timeline.Write("mark", new JsonObject { ["label"] = label, ["state"] = _latest?.Status.State.ToString(), ["wouldPermit"] = _latest?.Status.Evidence.Observed?.WouldPermit });
             },
@@ -489,6 +541,7 @@ public sealed class ProtectionWorker : BackgroundService
         return server;
     }
 
+    private IncidentTracker? _incidents;
     private string _lastPublished = string.Empty;
     private DateTime _lastPublishedUtc;
 
