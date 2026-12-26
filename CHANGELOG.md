@@ -9,7 +9,7 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ### Added (v0.3.2: first-use data in one session, D-061)
 
-- First-use timeline `timeline.jsonl`: bounded at 2 x 1 MB, every string redacted. It holds
+- First-use timeline `timeline.jsonl`: bounded, every string redacted. It holds
   decisions (including what observe mode would do), their triggers, service start and stop
   with Windows build and Claude versions, heartbeats, control changes (without user names)
   and step marks.
@@ -23,6 +23,17 @@ and this project uses [Semantic Versioning](https://semver.org/).
   log's warnings and heartbeat summary. The tray makes the report elevated when allowed.
 - First-use guide rewritten to collect everything in one round: 8 h observe with marked
   steps O1-O12, then a day of protection with P1-P5, then one report.
+
+- Incidents (D-062): each change from working to not working is recorded with the
+  situation, the likely trigger and the category (protection, fault, user, policy). It
+  records ClaudeGuard's actions, the time to recovery and the situation after, and marks a
+  relapse within two minutes. Connections off the verified path while permitting are an
+  incident of their own. The report summary lists every incident, with Claude's
+  connections during and after it, and gives totals per kind.
+- Objective facts snapshot in the timeline (on change, at least every 30 min): proxy
+  clients and cores, interfaces, WFP enforcement, DNS exposure, Claude processes,
+  settings, footprint. Also startup readiness, engine messages, filter-change triggers,
+  and warnings and errors (through a Serilog sink). The timeline bound is now 2 x 4 MB.
 
 ### Fixed (v0.3.2)
 

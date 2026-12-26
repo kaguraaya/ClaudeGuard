@@ -581,8 +581,7 @@ The first run on a real desktop is the step CI cannot cover. Follow
   - **What it removes.** Full paths, IP addresses, user names, controller endpoints and node names.
   - **Read it first.** Read it before you share it.
 - **First-use timeline** (v0.3.2), so one session gives all the data and no second round is
-  needed. `timeline.jsonl` in the state folder (administrators only), at most 2 x 1 MB,
-  every string redacted.
+  needed. `timeline.jsonl` in the state folder (administrators only), every string redacted.
   - **Decisions.** Each change of what ClaudeGuard decides, or in observe mode would decide,
     with the re-verification reason and the triggers (network change, sleep and wake, proxy
     core start, path owner exit, settings, apps, control requests).
@@ -592,6 +591,15 @@ The first run on a real desktop is the step CI cannot cover. Follow
     remote address is stored and no port is probed. A connection outside the verified path
     while ClaudeGuard permits is recorded and logged as a suspect.
   - **Step marks.** `--observe mark <text>`, or the tray menu's list of the guide's steps.
+  - **Incidents.** Each change from working to not working opens an incident. It records the
+    situation, the likely trigger and the category (protection, fault, user or policy). It
+    collects ClaudeGuard's actions: permit revoked or granted, lock repairs, causes in turn.
+    It closes on recovery with the duration and the situation after. A relapse within two
+    minutes is marked. Incidents still open at a service stop are written as such.
+  - **Facts and warnings.** The objective facts snapshot is written on a change and at least
+    every 30 minutes: proxy client and core versions, TUN and mode, interfaces, WFP
+    enforcement, DNS, Claude processes, settings, footprint. The service's warnings and errors
+    are copied in. The timeline bound is 2 x 4 MB.
   - **In the report.** The report adds the timeline, a summary (time per state, what followed
     each mark, reaction time after each trigger, connections per state), Windows build and
     Claude versions, and the service log's warnings with the heartbeat summary.

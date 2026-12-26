@@ -128,6 +128,25 @@ From the command line (administrator PowerShell):
   - how long each kind of event took to reach a decision;
   - which way Claude's connections went in each state;
   - suspects: Claude connections outside the verified path while ClaudeGuard permitted.
+- **Incidents**: each change from working to not working is recorded on its own. Each one
+  holds:
+  - the situation, and the likely trigger in the 15 seconds before;
+  - what ClaudeGuard did: permit revoked or granted, filters checked or repaired,
+    re-verifications, and the causes in turn;
+  - how long until it worked again, and the situation after;
+  - whether it came back within 2 minutes;
+  - which way Claude's connections went during it and after.
+
+  Incidents are of four kinds: protection (a proxy went away), fault, your own action
+  (emergency block) and policy (a network not approved), so an expected block is not taken
+  for a fault.
+- **Objective facts**, written on each change and at least every 30 minutes: proxy client and
+  core versions, TUN and mode, what the controller answered, what was and was not checked;
+  each up interface's type and name, IPv4 / IPv6, gateway, DNS server count and default route;
+  the WFP filters; the DNS exposure check; running Claude processes; settings; ClaudeGuard's own
+  footprint.
+- How long after each service start ClaudeGuard was working, including the start after a
+  crash or power loss.
 - Windows build, .NET version, Claude executables by file name and version, proxy client and
   core names and versions, TUN and mode, settings (networks as counts only).
 - Warnings and errors from the service log (redacted), and the long-run memory, handle and
@@ -144,6 +163,6 @@ Network interfaces appear as type and name, for example "Wireless80211 'Intel(R)
 AX201'", to tell a TUN adapter from a physical one. If you prefer, change the name to "Wi-Fi"
 before sending.
 
-The timeline keeps about 2 MB at most; older entries are overwritten. The timeline and the
+The timeline keeps about 8 MB at most; older entries are overwritten. The timeline and the
 log are readable by administrators only. They stay in `C:\ProgramData\ClaudeGuard` after an
 uninstall; delete that folder if you do not want them.
