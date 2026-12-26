@@ -5,9 +5,9 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - ClaudeGuard 0.3.2-beta (development)
+## [0.3.2-beta] - 2026-12-26
 
-### Added (v0.3.2: first-use data in one session, D-061)
+### Added (v0.3.2: first-use data in one session, D-061 and D-062)
 
 - First-use timeline `timeline.jsonl`: bounded, every string redacted. It holds
   decisions (including what observe mode would do), their triggers, service start and stop

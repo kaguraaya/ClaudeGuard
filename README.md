@@ -11,7 +11,7 @@ It is a fork of [ClaudeVpnGuardian](https://github.com/adibtavakolizade71/Claude
 are kept.
 
 > [!WARNING]
-> **Status: v0.3.2-beta (development), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
+> **Status: v0.3.2-beta (pre-release), not yet verified on a real desktop.** Everything below has been tested only on GitHub Actions Windows runners. Those tests cover the real service, real WFP filters, and the official Mihomo, sing-box and Xray cores, but not real Claude installs, real proxy client GUIs or a Windows 11 desktop session.
 > - If an adapter cannot read your proxy client, Claude stays blocked and `--status` says why. You can fall back to `"Source": "Configured"` with your TUN alias or proxy port.
 > - See [What is verified and what is not](#what-is-verified-and-what-is-not) before relying on it.
 > - **First use:** follow [docs/first-use.md](docs/first-use.md) ([中文](docs/first-use.zh-CN.md)). Start in observe mode (protection off for a chosen time; the tray shows what ClaudeGuard would do), then turn protection on and check it.
@@ -359,7 +359,7 @@ Not covered yet: the real client GUIs, Xray TUN, IPv6, sleep and network changes
 | v0.1.0-dev | .NET 10, rename, CI; Windows Filtering Platform (WFP) enforcement that stays in force while healthy and fails closed; real (queried, not assumed) protection state; crash-safe journal; test probe and Windows integration tests |
 | v0.2.0-dev | Clash Verge Rev / Mihomo and v2rayN adapters (sing-box TUN, Xray + sing-box TUN, Xray TUN, plain proxy); native network events; Claude Desktop / CLI identity (discovery, pre-registration, update without gaps, process-start fallback) |
 | v0.3.1-beta | First real use: observe mode (time-boxed, truthfully reported), privacy-safe diagnostics report, first-use guide. CI-verified; real-desktop trial pending |
-| v0.3.2-beta | First-use data in one session: timeline of decisions and triggers, Claude connection counts by local end (ground truth), step marks, report with summary and service log |
+| v0.3.2-beta | First-use data in one session: timeline of decisions and triggers, incidents (what went wrong, the response, recovery), objective facts snapshots, Claude connection counts by local end (ground truth), step marks, report with summary and service log |
 | v0.3.0-beta | Network policy and failure handling (network form, clients, sleep/resume, block causes); emergency block and exit; settings window; custom core; DNS exposure check; approved networks (local); privacy check; long-run log. Done, CI-verified (see above) |
 | v0.4.0-rc | Feature freeze. Windows 11 VM: real Claude installs and proxy GUIs, D-025/D-026, install/upgrade/uninstall without residue, 24 h / 72 h runs, installer signing and integrity, final security review |
 | v1.0.0 | Stable release with a verified compatibility matrix |
