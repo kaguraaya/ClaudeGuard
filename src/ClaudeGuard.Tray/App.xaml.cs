@@ -99,7 +99,16 @@ public partial class App : System.Windows.Application
 
             RefreshStatus();
 
-            Log.Information("Tray icon initialized and status polling started");
+            Log.Information("Tray icon initialized and status polling started (icon {Size} px)", TrayIconFactory.SystemTraySize());
+
+            // Once per Windows user: say that it runs and where the icon is (Windows 11 hides
+            // new icons under ^). Not repeated at every logon.
+            if (TrayStartup.ClaimIntro())
+            {
+                SafeInvoke("Intro(Balloon)", () => ShowBalloon("running",
+                    "Its shield icon is in the notification area. On Windows 11 it may be under the ^ arrow: drag it onto the taskbar to keep it visible.",
+                    ToolTipIcon.Info));
+            }
 
             // Opened by hand (Start menu, desktop, installer, ClaudeGuard.exe): show something.
             // The logon shortcut passes --background and stays in the notification area.

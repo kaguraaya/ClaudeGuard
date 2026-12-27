@@ -145,6 +145,10 @@ function Check-NormalUser {
     Check "normal user: the tray is still running after start-up" (-not $first.HasExited) @{ exitCode = $(if ($first.HasExited) { $first.ExitCode }) }
     Check "normal user: opened by hand, it shows its status window" ($logText -match "Startup\(OpenStatus\)") ""
     Check "normal user: no start-up error recorded" (-not (Test-Path $errorFile)) $(if (Test-Path $errorFile) { Get-Content $errorFile -Raw })
+    $introFile = Join-Path $profileDir "AppData\Local\ClaudeGuard\tray-intro-shown"
+    $logNow = if ($log) { Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue } else { "" }
+    Check "normal user: the one-time 'running, icon is here' notice was shown and recorded (not repeated at logon)" ((Test-Path $introFile) -and $logNow -match "Intro\(Balloon\)") ""
+    Check "normal user: the icon is drawn at the system tray size" ($logNow -match "icon (16|20|24|32|40|48) px") ""
 
     # 2. Second start: exits at once and the first one shows its window.
     $second = Start-Process $trayExe -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru -WorkingDirectory $AppDir

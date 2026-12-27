@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using ClaudeGuard.Tray.Models;
@@ -7,47 +8,54 @@ using ClaudeGuard.Tray.Models;
 namespace ClaudeGuard.Tray.Services;
 
 /// <summary>
-/// Draws the four tray icon states programmatically (a filled circle in the
-/// corresponding color) rather than shipping .ico resource files - keeps the whole
-/// Tray app a genuinely single, self-contained EXE with no extra asset files to lose.
+/// Draws the tray icon programmatically (no .ico files to lose next to the single EXE).
+/// The shape is ClaudeGuard's shield, filled with the state's color, and each state has
+/// its own white glyph, so the states differ in shape too, not only in color:
+/// protected = check, checking = three dots, blocked = bar, fault = "!",
+/// observe mode (not protected) = pause, service not running = cross.
+/// It is drawn at the system's small-icon size (16 px at 100 %, 20 at 125 %, 24 at 150 %,
+/// 32 at 200 %), with a dark outline so it stands out on light and dark taskbars.
+/// (v0.3.3: the earlier plain 16 px dot was easy to miss.)
 /// </summary>
 public static class TrayIconFactory
 {
-    public static Icon CreateStatusIcon(TrayState state)
+    /// <summary>The fill color of each state.</summary>
+    public static Color StateColor(TrayState state) => state switch
     {
-        var color = state switch
+        TrayState.Protected => Color.FromArgb(255, 34, 150, 60),           // green
+        TrayState.Connecting => Color.FromArgb(255, 232, 178, 18),         // yellow
+        TrayState.LockdownActive => Color.FromArgb(255, 210, 45, 45),      // red
+        TrayState.Fault => Color.FromArgb(255, 163, 21, 139),              // magenta: not verified
+        TrayState.Observing => Color.FromArgb(255, 235, 110, 0),           // orange: not protected (observe mode)
+        TrayState.ServiceUnavailable => Color.FromArgb(255, 105, 113, 124), // gray
+        _ => Color.Gray
+    };
+
+    /// <summary>The size the notification area shows (SM_CXSMICON), 16 when unknown.</summary>
+    public static int SystemTraySize()
+    {
+        try
         {
-            TrayState.Protected => Color.FromArgb(255, 46, 160, 67),        // green
-            TrayState.Connecting => Color.FromArgb(255, 227, 179, 27),      // yellow
-            TrayState.LockdownActive => Color.FromArgb(255, 218, 54, 51),   // red
-            TrayState.Fault => Color.FromArgb(255, 163, 21, 139),           // magenta: not verified
-            TrayState.Observing => Color.FromArgb(255, 240, 120, 0),        // orange: not protected (observe mode)
-            TrayState.ServiceUnavailable => Color.FromArgb(255, 110, 118, 129), // gray
-            _ => Color.Gray
-        };
-
-        const int size = 32;
-        using var bitmap = new Bitmap(size, size);
-        using (var g = Graphics.FromImage(bitmap))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-
-            using var brush = new SolidBrush(color);
-            g.FillEllipse(brush, 3, 3, size - 6, size - 6);
-
-            using var pen = new Pen(Color.FromArgb(120, Color.Black), 1.5f);
-            g.DrawEllipse(pen, 3, 3, size - 6, size - 6);
+            var size = System.Windows.Forms.SystemInformation.SmallIconSize.Width;
+            return size is >= 16 and <= 64 ? size : 16;
         }
+        catch
+        {
+            return 16;
+        }
+    }
 
+    public static Icon CreateStatusIcon(TrayState state) => CreateStatusIcon(state, SystemTraySize());
+
+    public static Icon CreateStatusIcon(TrayState state, int size)
+    {
+        using var bitmap = RenderStatusBitmap(state, size);
         var hIcon = bitmap.GetHicon();
         try
         {
+            // Clone copies the handle (CopyImage), so the returned icon owns its own.
             using var tempIcon = Icon.FromHandle(hIcon);
-            using var stream = new MemoryStream();
-            tempIcon.Save(stream);
-            stream.Position = 0;
-            return new Icon(stream);
+            return (Icon)tempIcon.Clone();
         }
         finally
         {
@@ -56,6 +64,77 @@ public static class TrayIconFactory
                 DestroyIcon(hIcon);
             }
         }
+    }
+
+    /// <summary>The icon as a 32-bit bitmap with transparency (also used by the status window and tests).</summary>
+    public static Bitmap RenderStatusBitmap(TrayState state, int size)
+    {
+        var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bitmap);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.Clear(Color.Transparent);
+
+        // Designed on a 16-unit grid and scaled.
+        var k = size / 16f;
+        g.ScaleTransform(k, k);
+
+        using (var shield = ShieldPath())
+        {
+            using var fill = new SolidBrush(StateColor(state));
+            g.FillPath(fill, shield);
+            using var outline = new Pen(Color.FromArgb(235, 25, 25, 25), 1.1f) { LineJoin = LineJoin.Round };
+            g.DrawPath(outline, shield);
+        }
+
+        // Yellow is light: a dark glyph reads better on it.
+        var glyphColor = state == TrayState.Connecting ? Color.FromArgb(255, 40, 30, 0) : Color.White;
+        using var pen = new Pen(glyphColor, 2.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var brush = new SolidBrush(glyphColor);
+        switch (state)
+        {
+            case TrayState.Protected:
+                g.DrawLines(pen, [new PointF(4.9f, 8.0f), new PointF(7.1f, 10.2f), new PointF(11.1f, 5.6f)]);
+                break;
+            case TrayState.Connecting:
+                foreach (var x in new[] { 5.0f, 8.0f, 11.0f })
+                {
+                    g.FillEllipse(brush, x - 1.25f, 8.0f - 1.25f, 2.5f, 2.5f);
+                }
+                break;
+            case TrayState.LockdownActive:
+                pen.Width = 2.4f;
+                g.DrawLine(pen, 4.7f, 8.0f, 11.3f, 8.0f);
+                break;
+            case TrayState.Fault:
+                g.DrawLine(pen, 8.0f, 4.4f, 8.0f, 8.4f);
+                g.FillEllipse(brush, 8.0f - 1.25f, 11.0f - 1.25f, 2.5f, 2.5f);
+                break;
+            case TrayState.Observing:
+                g.DrawLine(pen, 6.3f, 5.2f, 6.3f, 10.6f);
+                g.DrawLine(pen, 9.7f, 5.2f, 9.7f, 10.6f);
+                break;
+            default: // service not running
+                pen.Width = 1.8f;
+                g.DrawLine(pen, 5.6f, 5.4f, 10.4f, 10.2f);
+                g.DrawLine(pen, 10.4f, 5.4f, 5.6f, 10.2f);
+                break;
+        }
+
+        return bitmap;
+    }
+
+    // A simplified version of the app icon's shield: pointed top, straight sides, curved to a point.
+    private static GraphicsPath ShieldPath()
+    {
+        var path = new GraphicsPath();
+        path.AddLine(8.0f, 0.9f, 14.6f, 3.0f);
+        path.AddLine(14.6f, 3.0f, 14.6f, 7.6f);
+        path.AddBezier(14.6f, 7.6f, 14.6f, 11.4f, 11.6f, 13.9f, 8.0f, 15.2f);
+        path.AddBezier(8.0f, 15.2f, 4.4f, 13.9f, 1.4f, 11.4f, 1.4f, 7.6f);
+        path.AddLine(1.4f, 7.6f, 1.4f, 3.0f);
+        path.CloseFigure();
+        return path;
     }
 
     [DllImport("user32.dll")]

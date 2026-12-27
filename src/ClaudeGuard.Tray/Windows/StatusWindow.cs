@@ -22,6 +22,8 @@ public sealed class StatusWindow : Window
     private readonly TextBlock _ruleCheckText = new();
     private readonly TextBlock _lastCheckText = new();
     private readonly TextBlock _reasonText = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly System.Windows.Controls.Image _iconImage = new();
+    private Models.TrayState? _iconState;
     private readonly TextBox _notesBox = new()
     {
         IsReadOnly = true,
@@ -67,6 +69,26 @@ public sealed class StatusWindow : Window
         AddRow("Reason:", _reasonText);
         AddRow("Checked / not checked:", _notesBox);
 
+        // Where the tray icon is (v0.3.3: it was easy to miss), with the icon itself.
+        var hintRow = grid.RowDefinitions.Count;
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var hint = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        _iconImage.Width = 24;
+        _iconImage.Height = 24;
+        _iconImage.Margin = new Thickness(0, 0, 10, 0);
+        _iconImage.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(_iconImage, Dock.Left);
+        hint.Children.Add(_iconImage);
+        hint.Children.Add(new TextBlock
+        {
+            Text = TrayStartup.WhereIsTheIcon,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = System.Windows.Media.Brushes.DimGray,
+        });
+        Grid.SetRow(hint, hintRow);
+        Grid.SetColumnSpan(hint, 2);
+        grid.Children.Add(hint);
+
         Content = grid;
         UpdateFromPoll(StatusPoller.Poll());
     }
@@ -95,5 +117,34 @@ public sealed class StatusWindow : Window
         _lastCheckText.Text = view.LastCheck;
         _reasonText.Text = view.Reason;
         _notesBox.Text = view.Notes;
+        ShowIcon(polled.State);
+    }
+
+    private void ShowIcon(Models.TrayState state)
+    {
+        if (_iconState == state)
+        {
+            return;
+        }
+
+        try
+        {
+            using var bitmap = TrayIconFactory.RenderStatusBitmap(state, 48);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            stream.Position = 0;
+            var image = new System.Windows.Media.Imaging.BitmapImage();
+            image.BeginInit();
+            image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            _iconImage.Source = image;
+            _iconState = state;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "StatusWindow: could not draw the state icon");
+        }
     }
 }

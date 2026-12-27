@@ -23,6 +23,39 @@ public static class TrayStartup
 
     public static string StartupErrorFile => Path.Combine(UserDir, "tray-startup-error.txt");
 
+    /// <summary>Written after the one-time "ClaudeGuard is running, the icon is here" notice.</summary>
+    public static string IntroShownFile => Path.Combine(UserDir, "tray-intro-shown");
+
+    public const string WhereIsTheIcon =
+        "ClaudeGuard keeps running in the notification area (bottom right of the taskbar), shown as a shield. " +
+        "On Windows 11 it may be hidden under the ^ arrow: drag it onto the taskbar to keep it visible. " +
+        "Closing this window does not stop it.";
+
+    /// <summary>
+    /// True the first time for this Windows user (no marker yet). The marker is written now,
+    /// so the notice is not repeated at every logon; if it cannot be written, the notice may
+    /// show again next time, which is harmless.
+    /// </summary>
+    public static bool ClaimIntro()
+    {
+        try
+        {
+            if (File.Exists(IntroShownFile))
+            {
+                return false;
+            }
+
+            Directory.CreateDirectory(UserDir);
+            File.WriteAllText(IntroShownFile, DateTime.UtcNow.ToString("o"));
+        }
+        catch
+        {
+            // Not fatal: at worst the notice shows again.
+        }
+
+        return true;
+    }
+
     /// <summary>The first folder of <paramref name="candidates"/> that can be created and written, or null.</summary>
     public static string? FirstWritable(IEnumerable<string> candidates)
     {
