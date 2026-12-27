@@ -12,6 +12,16 @@ Fixes only, no new features. Found in the first real install of 0.3.2-beta (Wind
 
 ### Fixed
 
+- **The tray icon was easy to miss.** It was a plain colored dot drawn at 16 px.
+  - It is now ClaudeGuard's shield, filled with the state's color.
+  - Each state also has its own glyph, so states differ in shape, not only color: check
+    (protected), three dots (checking), bar (blocked), "!" (fault), pause (observe mode, not
+    protected), cross (service not running).
+  - It is drawn at the system's tray size (16 to 32 px depending on display scaling), with a
+    dark outline that shows on light and dark taskbars.
+  - The first time it runs for a Windows user, a notification says ClaudeGuard is running
+    and that on Windows 11 the icon may be under the ^ arrow. It is not repeated at logon.
+  - The status window shows the icon and where to find it.
 - **Tray app.** It never appeared for a normal (non-elevated) user and left no log.
   - Cause: its first step created the log folder under `%ProgramData%\ClaudeGuard`, which is
     administrators-only, before any error handling, so it exited silently.

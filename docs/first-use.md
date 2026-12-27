@@ -57,7 +57,7 @@ without ClaudeGuard.
 4. **Launch ClaudeGuard now** on the installer's last page is ticked: Finish opens ClaudeGuard's
    status window. The first time, it asks which network form to require (TUN, local proxy or
    either). If unsure, choose the one you normally use.
-5. Later, open **"ClaudeGuard" from the Start menu**. The tray icon is in the notification area;
+5. Later, open **"ClaudeGuard" from the Start menu**. The tray icon, a shield, is in the notification area (its color and glyph show the state: green check protected, yellow dots checking, red bar blocked, purple "!" fault, orange pause observe mode, gray cross service not running);
    on Windows 11 it may be hidden under the **^** arrow (drag it onto the taskbar to keep it
    visible). **Do not double-click `ClaudeGuard.exe`** in the install folder: it is the background
    service; started by hand it only explains this and opens the tray.

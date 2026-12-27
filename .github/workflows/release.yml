@@ -114,7 +114,7 @@ jobs:
 
           ## If something goes wrong
 
-          - The tray app is opened from the Start menu ("ClaudeGuard"); its icon may be under the ^ arrow. ``ClaudeGuard.exe`` itself is the background service, not the app. If the tray cannot start, the reason is in ``%LOCALAPPDATA%\ClaudeGuard\tray-startup-error.txt``.
+          - The tray app is opened from the Start menu ("ClaudeGuard"); its icon is a shield, possibly under the ^ arrow (a one-time notification says so). ``ClaudeGuard.exe`` itself is the background service, not the app. If the tray cannot start, the reason is in ``%LOCALAPPDATA%\ClaudeGuard\tray-startup-error.txt``.
           - Claude blocked when it should not be: the tray shows why (or ``ClaudeGuard.exe --status``). An emergency block is released from the tray menu or with ``ClaudeGuard.exe --control release``.$observeLine
           - To remove ClaudeGuard: uninstall it from Windows Settings > Apps. The uninstaller removes its WFP filters, so Claude's network access returns to normal.
           - ClaudeGuard never ends Claude on its own; only the emergency exit you confirm can.

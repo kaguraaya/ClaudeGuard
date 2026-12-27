@@ -43,7 +43,7 @@ ClaudeGuard 不会结束 Claude，不会修改你的代理设置，也不会改�
    `(Get-FileHash .\ClaudeGuardSetup-<版本>.exe -Algorithm SHA256).Hash.ToLower()`
 3. 如果没有 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)，先安装它，再以管理员身份运行安装包。安装包尚未签名，SmartScreen 会提示警告。
 4. 安装完成页的 **Launch ClaudeGuard now** 默认已勾选，点“完成”后会打开 ClaudeGuard 的状态窗口。第一次会问你要求哪种网络形式（TUN、本地代理或两者皆可）。不确定的话，选你平时用的那种。
-5. 以后从**开始菜单的 “ClaudeGuard”** 打开它。托盘图标在任务栏右下角的通知区域，Windows 11 上可能收在 **^** 箭头里，可以拖到任务栏上常驻。**不要双击安装目录里的 `ClaudeGuard.exe`**：那是后台服务，双击只会显示说明并打开托盘。
+5. 以后从**开始菜单的 “ClaudeGuard”** 打开它。托盘图标是一个盾牌，在任务栏右下角的通知区域，Windows 11 上可能收在 **^** 箭头里，可以拖到任务栏上常驻。盾牌的颜色和中间的符号表示状态：绿色勾 = 已保护，黄色三点 = 检查中，红色横杠 = 已阻断，紫色感叹号 = 故障，橙色暂停 = 观察模式（未保护），灰色叉 = 服务未运行。第一次运行时会弹一次通知告诉你它在哪里，以后开机不会再弹。**不要双击安装目录里的 `ClaudeGuard.exe`**：那是后台服务，双击只会显示说明并打开托盘。
 6. 如果托盘打不开，会弹出提示，并把原因写到 `%LOCALAPPDATA%\ClaudeGuard\tray-startup-error.txt`。把这个文件发给我即可。
 
 ## 1. 观察（选 8 小时，保护关闭）
