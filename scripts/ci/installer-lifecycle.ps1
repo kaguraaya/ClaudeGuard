@@ -87,7 +87,9 @@ function Run-Bounded([string]$exe, [string[]]$arguments, $cred, [string]$dir) {
     $err = "$out.err"
     $params = @{ FilePath = $exe; PassThru = $true; WorkingDirectory = (Split-Path $exe); RedirectStandardOutput = $out; RedirectStandardError = $err; WindowStyle = "Hidden" }
     if ($arguments) { $params.ArgumentList = $arguments }
-    if ($cred) { $params.Credential = $cred; $params.LoadUserProfile = $true }
+    # -UseNewEnvironment: the user's own environment (without it the process inherits the
+    # runner's, so %LOCALAPPDATA% points into the runner's profile, as no real logon would).
+    if ($cred) { $params.Credential = $cred; $params.LoadUserProfile = $true; $params.UseNewEnvironment = $true }
     $p = Start-Process @params
     $done = Wait-Until { $p.HasExited } 30
     if ($done -lt 0) { $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
@@ -110,7 +112,7 @@ function Check-NormalUser {
     $svcPid = (Service-Info).pid
 
     # 1. First start, as from the Start menu or the installer's last page (no --background).
-    $first = Start-Process $trayExe -Credential $cred -LoadUserProfile -PassThru -WorkingDirectory $AppDir
+    $first = Start-Process $trayExe -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru -WorkingDirectory $AppDir
     $profileDir = $null
     $log = $null
     $ready = Wait-Until {
@@ -145,7 +147,7 @@ function Check-NormalUser {
     Check "normal user: no start-up error recorded" (-not (Test-Path $errorFile)) $(if (Test-Path $errorFile) { Get-Content $errorFile -Raw })
 
     # 2. Second start: exits at once and the first one shows its window.
-    $second = Start-Process $trayExe -Credential $cred -LoadUserProfile -PassThru -WorkingDirectory $AppDir
+    $second = Start-Process $trayExe -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru -WorkingDirectory $AppDir
     $gone = Wait-Until { $second.HasExited } 30
     $shown = Wait-Until { $log -and ((Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue) -match "SecondStart\(OpenStatus\)") } 15
     Check "normal user: a second tray start exits (exit 0) and the running tray shows its window" ($gone -ge 0 -and $second.ExitCode -eq 0 -and $shown -ge 0 -and -not $first.HasExited) @{ exited = $gone; exitCode = $(if ($second.HasExited) { $second.ExitCode }); shown = $shown }
