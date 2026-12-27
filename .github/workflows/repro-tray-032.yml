@@ -1,0 +1,32 @@
+name: Repro - 0.3.2 tray as a normal user (one-off experiment)
+on:
+  push:
+    branches: ["exp/tray-repro-0.3.2"]
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: windows-2025
+    steps:
+      - name: Install v0.3.2-beta, start its tray as a standard user
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.3.2-beta --repo $env:GITHUB_REPOSITORY --pattern "ClaudeGuardSetup-*.exe" --dir $env:RUNNER_TEMP
+          $setup = Get-ChildItem $env:RUNNER_TEMP -Filter "ClaudeGuardSetup-*.exe" | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          "install exit: $($p.ExitCode)"
+          $user = "cg_repro"; $pw = "Rp" + (-join ((48..57)+(65..90)+(97..122) | Get-Random -Count 10 | % { [char]$_ })) + "!"
+          net user $user $pw /add | Out-Null
+          $cred = [pscredential]::new("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $t0 = Get-Date
+          $tray = Start-Process "$env:ProgramFiles\ClaudeGuard\ClaudeGuard.Tray.exe" -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru -WorkingDirectory "$env:ProgramFiles\ClaudeGuard"
+          Start-Sleep -Seconds 20
+          "tray exited: $($tray.HasExited)  exit code: $(if ($tray.HasExited) { '0x{0:X8}' -f $tray.ExitCode })"
+          "tray logs on disk: " + (@(Get-ChildItem C:\Users, "$env:ProgramData\ClaudeGuard" -Recurse -Force -Filter "tray-*.log" -ErrorAction SilentlyContinue | % FullName) -join ", ")
+          "--- Application log (.NET Runtime / Application Error) since the start:"
+          Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = $t0 } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in ".NET Runtime","Application Error" } |
+            ForEach-Object { "[$($_.ProviderName) $($_.Id)] " + ($_.Message -split "`n" | Select-Object -First 12) -join " | " }
+          net user $user /delete | Out-Null
