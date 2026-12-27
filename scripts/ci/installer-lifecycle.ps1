@@ -116,7 +116,7 @@ function Check-NormalUser {
     $ready = Wait-Until {
         $script:profileDir = (Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\$user" } | Select-Object -First 1).LocalPath
         if (-not $script:profileDir) { return $false }
-        $script:log = Get-ChildItem (Join-Path $script:profileDir "AppData\Local\ClaudeGuard\logs") -Filter "tray-*.log" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $script:log = @(Get-ChildItem (Join-Path $script:profileDir "AppData\Local\ClaudeGuard\logs"), (Join-Path $env:ProgramData "ClaudeGuard\logs") -Filter "tray-*.log" -ErrorAction SilentlyContinue) | Select-Object -First 1
         $script:log -and ((Get-Content $script:log.FullName -Raw -ErrorAction SilentlyContinue) -match "Tray icon initialized")
     } 60
     $profileDir = $script:profileDir
@@ -124,7 +124,16 @@ function Check-NormalUser {
     $logText = if ($log) { Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue } else { "" }
     $errorFile = if ($profileDir) { Join-Path $profileDir "AppData\Local\ClaudeGuard\tray-startup-error.txt" } else { "" }
     $script:results["normalUser.trayLog"] = $logText
-    Check "normal user: the tray starts, logs to %LOCALAPPDATA% (the service log folder is admin-only) and initializes its icon" ($ready -ge 0) @{ profile = $profileDir; errorFile = (Test-Path $errorFile); exited = $first.HasExited }
+    $script:results["normalUser.trayLogPath"] = $(if ($log) { $log.FullName })
+    $script:results["normalUser.stateAcl"] = (icacls (Join-Path $env:ProgramData "ClaudeGuard")) -join " | "
+    $script:results["normalUser.logsAcl"] = (icacls (Join-Path $env:ProgramData "ClaudeGuard\logs")) -join " | "
+    # The service's folders must not be writable by a normal user (the installer restricts them).
+    $testFile = Join-Path $env:ProgramData "ClaudeGuard\logs\user-write-test.txt"
+    $probe = Run-Bounded "$env:SystemRoot\System32\cmd.exe" @("/c", "echo x> `"$testFile`"") $cred $shared
+    $userWrote = Test-Path $testFile
+    Remove-Item $testFile -ErrorAction SilentlyContinue
+    Check "normal user: cannot write into the service's log folder" (-not $userWrote) @{ acl = $script:results["normalUser.logsAcl"]; probe = $probe }
+    Check "normal user: the tray starts, logs to %LOCALAPPDATA% (the service log folder is admin-only) and initializes its icon" ($ready -ge 0 -and $log.FullName -like "$profileDir*") @{ profile = $profileDir; errorFile = (Test-Path $errorFile); exited = $first.HasExited }
     Start-Sleep -Seconds 5
     Check "normal user: the tray is still running after start-up" (-not $first.HasExited) @{ exitCode = $(if ($first.HasExited) { $first.ExitCode }) }
     Check "normal user: opened by hand, it shows its status window" ($logText -match "Startup\(OpenStatus\)") ""
@@ -133,7 +142,7 @@ function Check-NormalUser {
     # 2. Second start: exits at once and the first one shows its window.
     $second = Start-Process $trayExe -Credential $cred -LoadUserProfile -PassThru -WorkingDirectory $AppDir
     $gone = Wait-Until { $second.HasExited } 30
-    $shown = Wait-Until { (Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue) -match "SecondStart\(OpenStatus\)" } 15
+    $shown = Wait-Until { $log -and ((Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue) -match "SecondStart\(OpenStatus\)") } 15
     Check "normal user: a second tray start exits (exit 0) and the running tray shows its window" ($gone -ge 0 -and $second.ExitCode -eq 0 -and $shown -ge 0 -and -not $first.HasExited) @{ exited = $gone; exitCode = $(if ($second.HasExited) { $second.ExitCode }); shown = $shown }
 
     # 3. ClaudeGuard.exe double-clicked by the normal user: no second backend, guidance instead.
