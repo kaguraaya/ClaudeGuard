@@ -125,6 +125,11 @@ function Check-NormalUser {
     $errorFile = if ($profileDir) { Join-Path $profileDir "AppData\Local\ClaudeGuard\tray-startup-error.txt" } else { "" }
     $script:results["normalUser.trayLog"] = $logText
     $script:results["normalUser.trayLogPath"] = $(if ($log) { $log.FullName })
+    # Where the user's processes think their folders are, and every tray log on the disk.
+    $script:results["normalUser.env"] = (Run-Bounded "$env:SystemRoot\System32\cmd.exe" @("/c", "echo LOCALAPPDATA=%LOCALAPPDATA% USERPROFILE=%USERPROFILE% TEMP=%TEMP%") $cred $shared).out
+    $script:results["normalUser.trayLogsOnDisk"] = @(Get-ChildItem "C:\Users", (Join-Path $env:ProgramData "ClaudeGuard"), $AppDir -Recurse -Force -Filter "tray-*.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $script:results["normalUser.trayErrorsOnDisk"] = @(Get-ChildItem "C:\Users" -Recurse -Force -Filter "tray-startup-error.txt" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $script:results["normalUser.trayModules"] = $(try { @((Get-Process -Id $first.Id).Modules | ForEach-Object { $_.ModuleName }) -join "," } catch { "$_" })
     $script:results["normalUser.stateAcl"] = (icacls (Join-Path $env:ProgramData "ClaudeGuard")) -join " | "
     $script:results["normalUser.logsAcl"] = (icacls (Join-Path $env:ProgramData "ClaudeGuard\logs")) -join " | "
     # The service's folders must not be writable by a normal user (the installer restricts them).
