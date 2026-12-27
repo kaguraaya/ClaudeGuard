@@ -40,13 +40,31 @@ public partial class App : System.Windows.Application
     private bool _operationInProgress;
     private StatusWindow? _statusWindow;
 
+    private static Mutex? _singleInstance;
+    private static EventWaitHandle? _showRequest;
+
     protected override void OnStartup(StartupEventArgs e)
     {
-        InitializeLogging();
+        // Nothing before this try may throw: a start-up failure is shown and written down,
+        // never a silent exit (v0.3.3 field report).
+        try
+        {
+            if (!ClaimSingleInstance())
+            {
+                Shutdown(0); // the running tray shows its status window
+                return;
+            }
 
-        Log.Information("=== ClaudeGuard.Tray starting (PID {Pid}) ===", Environment.ProcessId);
-
-        AttachGlobalExceptionHandlers();
+            InitializeLogging();
+            Log.Information("=== ClaudeGuard.Tray {Version} starting (PID {Pid}, args: {Args}); log folder {LogDir} ===",
+                typeof(App).Assembly.GetName().Version, Environment.ProcessId, string.Join(" ", e.Args), GuardianPaths.TrayLogsDir);
+            AttachGlobalExceptionHandlers();
+        }
+        catch (Exception ex)
+        {
+            FailStartup(ex);
+            return;
+        }
 
         base.OnStartup(e);
 
@@ -82,31 +100,79 @@ public partial class App : System.Windows.Application
             RefreshStatus();
 
             Log.Information("Tray icon initialized and status polling started");
+
+            // Opened by hand (Start menu, desktop, installer, ClaudeGuard.exe): show something.
+            // The logon shortcut passes --background and stays in the notification area.
+            if (!e.Args.Contains(TrayStartup.BackgroundFlag, StringComparer.OrdinalIgnoreCase))
+            {
+                SafeInvoke("Startup(OpenStatus)", OpenStatusWindow);
+            }
         }
         catch (Exception ex)
         {
-            Log.Fatal(ex, "Failed to initialize the Tray application");
-            System.Windows.MessageBox.Show(
-                $"ClaudeGuard Tray failed to start:\n\n{ex.Message}\n\nSee the tray log for details.",
-                "ClaudeGuard - Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            throw;
+            FailStartup(ex);
         }
+    }
+
+    /// <summary>One tray per user session; a second start asks the first to show its status window. True for the first.</summary>
+    private bool ClaimSingleInstance()
+    {
+        _singleInstance = new Mutex(initiallyOwned: true, TrayStartup.MutexName, out var first);
+        if (!first)
+        {
+            if (EventWaitHandle.TryOpenExisting(TrayStartup.ShowEventName, out var show))
+            {
+                using (show)
+                {
+                    show.Set();
+                }
+            }
+
+            _singleInstance.Dispose();
+            _singleInstance = null;
+            return false;
+        }
+
+        _showRequest = new EventWaitHandle(false, EventResetMode.AutoReset, TrayStartup.ShowEventName);
+        ThreadPool.RegisterWaitForSingleObject(_showRequest, (_, _) =>
+            Dispatcher.BeginInvoke(new Action(() => SafeInvoke("SecondStart(OpenStatus)", OpenStatusWindow))), null, Timeout.Infinite, executeOnlyOnce: false);
+        return true;
+    }
+
+    private void FailStartup(Exception ex)
+    {
+        Log.Fatal(ex, "Failed to initialize the Tray application");
+        Log.CloseAndFlush();
+        var file = TrayStartup.RecordFailure(ex);
+        System.Windows.MessageBox.Show(
+            $"ClaudeGuard's tray app could not start:\n\n{ex.Message}\n\n" +
+            (file is null ? "" : $"Details were written to:\n{file}\n\n") +
+            "Protection itself is not affected: it runs in the ClaudeGuard service.\n\n" +
+            "ClaudeGuard 托盘程序无法启动。保护本身不受影响（由 ClaudeGuard 服务运行）。" + (file is null ? "" : "详细信息见上面的文件。"),
+            "ClaudeGuard - Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        Shutdown(1);
     }
 
     private static void InitializeLogging()
     {
-        var logDir = GuardianPaths.LogsDir;
-        Directory.CreateDirectory(logDir);
+        // The service's log folder is administrators-only: a normal user's tray logs to
+        // %LOCALAPPDATA%\ClaudeGuard\logs instead. With neither, it runs without a file log.
+        var logDir = TrayStartup.FirstWritable([GuardianPaths.LogsDir, TrayStartup.UserLogsDir]);
+        GuardianPaths.TrayLogsDir = logDir ?? TrayStartup.UserLogsDir;
 
-        Log.Logger = new LoggerConfiguration()
+        var config = new LoggerConfiguration()
             .MinimumLevel.Debug()
-            .Enrich.FromLogContext()
-            .WriteTo.File(
+            .Enrich.FromLogContext();
+        if (logDir is not null)
+        {
+            config = config.WriteTo.File(
                 System.IO.Path.Combine(logDir, "tray-.log"),
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: 30,
-                restrictedToMinimumLevel: LogEventLevel.Debug)
-            .CreateLogger();
+                restrictedToMinimumLevel: LogEventLevel.Debug);
+        }
+
+        Log.Logger = config.CreateLogger();
     }
 
     private void AttachGlobalExceptionHandlers()
@@ -553,9 +619,9 @@ public partial class App : System.Windows.Application
         {
             Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
         }
-        else if (Directory.Exists(GuardianPaths.LogsDir))
+        else if (Directory.Exists(System.IO.Path.GetDirectoryName(filePath)))
         {
-            Process.Start(new ProcessStartInfo(GuardianPaths.LogsDir) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(System.IO.Path.GetDirectoryName(filePath)!) { UseShellExecute = true });
         }
         else
         {

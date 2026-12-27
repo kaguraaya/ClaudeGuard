@@ -196,23 +196,37 @@ if (args.Contains("--discover-claude", StringComparer.OrdinalIgnoreCase))
 
 var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
 var logDirectory = Path.Combine(programData, "ClaudeGuard", "logs");
-Directory.CreateDirectory(logDirectory);
+var logDirectoryUsable = true;
+try
+{
+    Directory.CreateDirectory(logDirectory);
+}
+catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+{
+    // Not an administrator (the folder is admin-only): the commands below still run and say
+    // what they need; only their file log is skipped.
+    logDirectoryUsable = false;
+}
 
 var loggerConfig = new LoggerConfiguration()
     .MinimumLevel.Information()
-    .Enrich.FromLogContext()
-    // Long-run bounds (v0.3): a new file each day or at 2 MB, at most 31 files (62 MB worst
-    // case; a normal day is a few KB: state changes and a heartbeat every 15 min). Unbuffered,
-    // so the last lines before a crash are on disk.
-    .WriteTo.File(
-        Path.Combine(logDirectory, "guardian-.log"),
-        rollingInterval: RollingInterval.Day,
-        fileSizeLimitBytes: 2 * 1024 * 1024,
-        rollOnFileSizeLimit: true,
-        retainedFileCountLimit: 31,
-        restrictedToMinimumLevel: LogEventLevel.Information)
-    // First-use timeline (D-062): warnings and errors next to the decisions and incidents.
-    .WriteTo.Sink(new ClaudeGuard.Diagnostics.TimelineSink(), LogEventLevel.Warning);
+    .Enrich.FromLogContext();
+if (logDirectoryUsable)
+{
+    loggerConfig = loggerConfig
+        // Long-run bounds (v0.3): a new file each day or at 2 MB, at most 31 files (62 MB worst
+        // case; a normal day is a few KB: state changes and a heartbeat every 15 min). Unbuffered,
+        // so the last lines before a crash are on disk.
+        .WriteTo.File(
+            Path.Combine(logDirectory, "guardian-.log"),
+            rollingInterval: RollingInterval.Day,
+            fileSizeLimitBytes: 2 * 1024 * 1024,
+            rollOnFileSizeLimit: true,
+            retainedFileCountLimit: 31,
+            restrictedToMinimumLevel: LogEventLevel.Information)
+        // First-use timeline (D-062): warnings and errors next to the decisions and incidents.
+        .WriteTo.Sink(new ClaudeGuard.Diagnostics.TimelineSink(), LogEventLevel.Warning);
+}
 
 try
 {
@@ -289,28 +303,37 @@ if (restoreBackupIndex >= 0)
 
 // --- Normal Windows Service startup --------------------------------------------------
 
+// Started without a command outside the service manager (e.g. double-clicked): do not run a
+// second backend next to the service; say what this file is and open the tray instead.
+if (!InteractiveLaunch.BackendAllowed(args, Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService()))
+{
+    Log.CloseAndFlush();
+    return InteractiveLaunch.Run(Console.Out);
+}
+
 // Single-instance guard: the Windows Service Control Manager already refuses to
 // start a second instance of a registered service by name, but this also protects
 // against the executable being launched directly (e.g. for testing) while the real
 // service is running - two independent processes both trying to mutate DNS/firewall/
 // IPv6 state concurrently is exactly the kind of race this tool cannot tolerate.
-Mutex? singleInstanceMutex;
+// The mutex is held in a static field for the life of the process: a local that is never
+// read again may be collected, which closes the handle and frees the name (v0.3.2 field
+// report: a second backend started hours after the service). Access denied means the name
+// exists and belongs to another account (the service runs as SYSTEM): another instance.
 bool isFirstInstance;
 try
 {
-    singleInstanceMutex = new Mutex(initiallyOwned: true, @"Global\ClaudeGuard_SingleInstance", out isFirstInstance);
+    SingleInstance.Mutex = new Mutex(initiallyOwned: true, SingleInstance.Name, out isFirstInstance);
 }
 catch (UnauthorizedAccessException)
 {
-    // Lack SeCreateGlobalPrivilege (rare) - fall back to a session-local mutex. This
-    // still catches the common case of double-launching the exe in the same session,
-    // even if it can't see across Terminal Server sessions.
-    singleInstanceMutex = new Mutex(initiallyOwned: true, "ClaudeGuard_SingleInstance_Local", out isFirstInstance);
+    isFirstInstance = false;
 }
 
 if (!isFirstInstance)
 {
     Log.Fatal("Another instance of ClaudeGuard is already running - exiting immediately without touching any protection state");
+    Console.Error.WriteLine("Another instance of ClaudeGuard is already running (normally the ClaudeGuard service); this one exits without changing anything.");
     Log.CloseAndFlush();
     return 1;
 }
@@ -627,4 +650,12 @@ static async Task<int> RunRestoreBackupAsync(string snapshotPath)
         Log.CloseAndFlush();
         return 1;
     }
+}
+
+/// <summary>The single-instance mutex, rooted for the life of the process (see the guard above).</summary>
+internal static class SingleInstance
+{
+    public const string Name = @"Global\ClaudeGuard_SingleInstance";
+
+    public static Mutex? Mutex { get; set; }
 }

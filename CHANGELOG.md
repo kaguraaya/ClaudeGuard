@@ -5,6 +5,43 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - ClaudeGuard 0.3.3-beta (fixes from the first real install)
+
+Fixes only, no new features. Found in the first real install of 0.3.2-beta (Windows
+10.0.26300, v2rayN with sing-box TUN).
+
+### Fixed
+
+- **Tray app.** It never appeared for a normal (non-elevated) user and left no log.
+  - Cause: its first step created the log folder under `%ProgramData%\ClaudeGuard`, which is
+    administrators-only, before any error handling, so it exited silently.
+  - It now logs to `%LOCALAPPDATA%\ClaudeGuard\logs` when it cannot write there.
+  - Any start-up failure is shown in a dialog and written to
+    `%LOCALAPPDATA%\ClaudeGuard\tray-startup-error.txt`.
+- **Tray app opened by hand.** Opened from the Start menu, the desktop or the installer, it
+  now shows its status window; on Windows 11 the icon itself may be hidden under the ^ arrow.
+  - Only one tray runs per user: starting it again shows the running tray's window.
+  - The logon autostart starts it quietly (`--background`).
+- **ClaudeGuard.exe started by hand.** Double-clicked, it ran a second backend next to the
+  service. That backend removed the service's permits and fought it over the status file.
+  - Outside the service manager it now explains that it is the background service, opens the
+    tray (when not elevated) and exits (code 2) without changing anything.
+  - `--console` runs the backend for development and is still subject to the single-instance
+    guard.
+- **Single-instance guard.**
+  - The mutex is now held for the life of the process. Before, it was a local that the GC
+    could collect, which freed the name hours after the service started.
+  - "Access denied" on the mutex (it belongs to the service, which runs as SYSTEM) now
+    counts as another instance, instead of falling back to a per-session mutex.
+- **Windows shutdown.** At shutdown, stopping the WMI process-start watch could fail with
+  RPC_S_SERVER_UNAVAILABLE (0x800706BA). The service then ended as "failed" instead of
+  stopping cleanly; that error is now ignored.
+- **Installer.**
+  - "Launch ClaudeGuard now" is ticked by default and runs as the signed-in user.
+  - Setup warns before installing when the .NET 10 Desktop Runtime (needed by the tray, not by
+    the service) is missing.
+- **Log commands in the README** now use the real file names (`guardian-yyyyMMdd.log`).
+
 ## [0.3.2-beta] - 2026-12-26
 
 ### Added (v0.3.2: first-use data in one session, D-061 and D-062)

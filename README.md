@@ -725,8 +725,12 @@ uninstalling anything.
 
 ## Logs
 
-- File: `%ProgramData%\ClaudeGuard\logs\guardian-<date>.log` (rolls daily, 30 day
-  retention).
+- File: `%ProgramData%\ClaudeGuard\logs\guardian-yyyyMMdd.log`, for example
+  `guardian-20261227.log` (a new file each day or at 2 MB: `guardian-20261227_001.log`;
+  31 files kept). Administrators only.
+- Tray app: `tray-yyyyMMdd.log` in the same folder when the tray can write there, else in
+  `%LOCALAPPDATA%\ClaudeGuard\logs` (the normal case for a non-elevated user). If the tray
+  cannot start at all, it says so and writes `%LOCALAPPDATA%\ClaudeGuard\tray-startup-error.txt`.
 - Windows Event Viewer: **Windows Logs > Application**, source `ClaudeGuard`
   (falls back to file-only logging with a startup warning if the Event Log source
   can't be created/queried, e.g. under a restrictive Group Policy - this does not
@@ -799,15 +803,17 @@ scenarios terminate it by design.
     Control Manager restarts it per the configured failure actions
     (`sc qfailure ClaudeGuard`) within ~30 seconds, and that the log shows the
     crash-safe cleanup pass running before lockdown re-engages.
-11. **Duplicate instance rejected** - with the service running, try launching
-    `ClaudeGuard.exe` directly from an elevated prompt. Confirm it logs "Another
-    instance is already running" and exits immediately without altering any state.
+11. **No second instance** - with the service running, start `ClaudeGuard.exe` by hand
+    (double-click, or from a prompt without a command). It must explain that it is the
+    background service, open the tray (when not elevated) and exit with code 2 without
+    altering any state. `ClaudeGuard.exe --console` (developer backend) must print
+    "Another instance of ClaudeGuard is already running" and exit with code 1.
 
 Useful commands while testing:
 
 ```powershell
 Get-Service ClaudeGuard
-Get-Content "$env:ProgramData\ClaudeGuard\logs\guardian-$(Get-Date -Format yyyy-MM-dd).log" -Wait -Tail 50
+Get-ChildItem "$env:ProgramData\ClaudeGuard\logs\guardian-$(Get-Date -Format yyyyMMdd)*.log" | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Wait -Tail 50
 Get-NetFirewallRule | Where-Object DisplayName -like "ClaudeGuard_*"
 Get-NetFirewallProfile | Select-Object Name, DefaultOutboundAction
 Get-DnsClientServerAddress

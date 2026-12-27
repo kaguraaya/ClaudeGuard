@@ -80,7 +80,8 @@ Name: "{autodesktop}\ClaudeGuard"; Filename: "{app}\{#TrayExeName}"; WorkingDir:
 ; Auto-start the Tray app at every logon (All Users Startup folder) - matches
 ; install.ps1's behavior. A user can remove this themselves by deleting the shortcut,
 ; without needing to touch the registry.
-Name: "{commonstartup}\ClaudeGuard Tray"; Filename: "{app}\{#TrayExeName}"; WorkingDir: "{app}"
+; --background: start quietly in the notification area (opened by hand, the tray shows its window).
+Name: "{commonstartup}\ClaudeGuard Tray"; Filename: "{app}\{#TrayExeName}"; Parameters: "--background"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{sys}\sc.exe"; Parameters: "create {#ServiceName} binPath= ""{app}\{#AppExeName}"" start= auto obj= LocalSystem DisplayName= ""{#AppName}"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Windows Service..."
@@ -89,7 +90,9 @@ Filename: "{sys}\reg.exe"; Parameters: "add ""HKLM\SYSTEM\CurrentControlSet\Serv
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/30000/restart/30000/restart/30000"; Flags: runhidden waituntilterminated; StatusMsg: "Configuring service recovery..."
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated; StatusMsg: "Starting service..."
-Filename: "{app}\{#TrayExeName}"; WorkingDir: "{app}"; Description: "Launch ClaudeGuard now"; Flags: postinstall nowait skipifsilent unchecked
+; Ticked by default and run as the signed-in user (not elevated): without it nothing visible
+; appears until the next logon (v0.3.3 field report).
+Filename: "{app}\{#TrayExeName}"; WorkingDir: "{app}"; Description: "Launch ClaudeGuard now (opens its status window)"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
 ; Runs BEFORE files are removed (the exe is still present on disk at this point).
@@ -104,6 +107,41 @@ Filename: "{app}\{#AppExeName}"; Parameters: "--panic-reset"; Flags: runhidden w
 Filename: "{sys}\sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteService"
 
 [Code]
+// The tray is a WPF app: it needs the .NET 10 *Desktop* Runtime. The service runs on the
+// plain .NET Runtime, so without the Desktop Runtime protection works but the tray never
+// opens. Checked here so that is said before installing, not discovered afterwards.
+function DesktopRuntimeInstalled(): Boolean;
+var
+  FindRec: TFindRec;
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\10.*'), FindRec) then
+  begin
+    Result := True;
+    FindClose(FindRec);
+    Exit;
+  end;
+  if RegGetValueNames(HKLM64, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App', Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do
+      if Copy(Names[I], 1, 3) = '10.' then
+        Result := True;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  if not DesktopRuntimeInstalled() then
+    // In a silent install (/SUPPRESSMSGBOXES) the default answer, Yes, continues.
+    Result := SuppressibleMsgBox(
+      'The .NET 10 Desktop Runtime (x64) was not found.' + #13#10 + #13#10 +
+      'ClaudeGuard''s protection service will still work, but its tray app (status, menu, settings) will not open until it is installed: ' +
+      'https://dotnet.microsoft.com/download/dotnet/10.0 (".NET Desktop Runtime", x64).' + #13#10 + #13#10 +
+      'Continue installing anyway?',
+      mbConfirmation, MB_YESNO, IDYES) = IDYES;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;

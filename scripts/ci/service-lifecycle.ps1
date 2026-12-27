@@ -348,6 +348,23 @@ try {
     Write-Host ("idle: " + ($results.idle | ConvertTo-Json -Compress))
     Check "service owns no sockets (no network requests)" ($results.idle.tcpConnections -eq 0 -and $results.idle.udpEndpoints -eq 0) $results.idle
 
+    # --- A second instance after minutes of running (v0.3.3 field report) --------------
+    # The single-instance mutex must still be held after the service has run and collected
+    # garbage for a while; started by hand, ClaudeGuard.exe must not start a backend at all.
+    $gc = (Read-Status).runtime
+    foreach ($case in @(@{ args = @("--console"); exit = 1; text = "Another instance" }, @{ args = @(); exit = 2; text = "background service" })) {
+        $out = Join-Path $Work ("second-" + [guid]::NewGuid().ToString("N") + ".txt")
+        $params = @{ FilePath = $Exe; PassThru = $true; RedirectStandardOutput = $out; RedirectStandardError = "$out.err"; WindowStyle = "Hidden" }
+        if ($case.args.Count -gt 0) { $params.ArgumentList = $case.args }
+        $p = Start-Process @params
+        $done = Wait-Until { $p.HasExited } 30
+        if ($done -lt 0) { $p | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $text = (Get-Content $out -Raw -ErrorAction SilentlyContinue) + (Get-Content "$out.err" -Raw -ErrorAction SilentlyContinue)
+        Check "second instance ($(if ($case.args) { $case.args -join ' ' } else { 'no arguments' })) after $([int]((Get-Date) - (Get-Process -Id (Service-Pid)).StartTime).TotalMinutes) min of service ($($gc.gen2) gen2 GCs): refused, exit $($case.exit)" ($done -ge 0 -and $p.ExitCode -eq $case.exit -and $text -match $case.text) @{ exit = $(if ($done -ge 0) { $p.ExitCode }); out = $text }
+    }
+    $after = Read-Status
+    Check "second instance: the service's permit is untouched (still PathPermitted, proxy reachable)" ($after.state -eq "PathPermitted" -and (Probe "127.0.0.1" $proxy.Port).ok -and -not ((Get-ChildItem (Join-Path $env:ProgramData "ClaudeGuard\logs") -Filter "guardian-*.log" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n" -match "not created by this instance")) $after.state
+
     # --- Crash -------------------------------------------------------------------------
     # The restarted instance reads the config again: switch to a 10 s watchdog so the
     # core-comes-back check below does not wait a full production minute.

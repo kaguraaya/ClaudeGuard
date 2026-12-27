@@ -9,8 +9,11 @@ public static class GuardianPaths
 
     public static string TodaysLogFile => Path.Combine(LogsDir, $"guardian-{DateTime.Now:yyyyMMdd}.log");
 
+    /// <summary>Where the tray writes its own log: the service's log folder when writable, else %LOCALAPPDATA%\ClaudeGuard\logs (set at start-up).</summary>
+    public static string TrayLogsDir { get; set; } = LogsDir;
+
     /// <summary>The Tray app's OWN log (separate from the service's guardian-*.log) - see App.xaml.cs.</summary>
-    public static string TodaysTrayLogFile => Path.Combine(LogsDir, $"tray-{DateTime.Now:yyyyMMdd}.log");
+    public static string TodaysTrayLogFile => Path.Combine(TrayLogsDir, $"tray-{DateTime.Now:yyyyMMdd}.log");
 
     public static string BackupsDir => Path.Combine(ProgramDataDir, "Backups");
 

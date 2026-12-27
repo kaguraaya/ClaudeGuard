@@ -98,6 +98,7 @@ if (Test-Path $TrayCsProj) {
             $shell = New-Object -ComObject WScript.Shell
             $shortcut = $shell.CreateShortcut($shortcutPath)
             $shortcut.TargetPath = $TrayExePath
+            $shortcut.Arguments = "--background"   # quiet at logon; opened by hand it shows its window
             $shortcut.WorkingDirectory = $InstallPath
             $shortcut.Description = "ClaudeGuard - tray management console"
             $shortcut.Save()

@@ -63,14 +63,22 @@ public sealed class ProcessStartWatch : IDisposable
 
     public void Dispose()
     {
+        // At a Windows shutdown WMI may already be gone: Stop then fails with RPC_S_SERVER_UNAVAILABLE
+        // (COMException 0x800706BA). That must not turn a clean stop into a failed service (v0.3.2 field report).
         try
         {
             _watcher.Stop();
         }
-        catch (ManagementException)
+        catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException or InvalidOperationException or UnauthorizedAccessException)
         {
         }
 
-        _watcher.Dispose();
+        try
+        {
+            _watcher.Dispose();
+        }
+        catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+        }
     }
 }

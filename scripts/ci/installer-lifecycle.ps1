@@ -77,6 +77,80 @@ function Check-Removed([string]$route, $before) {
     Check "${route}: global settings unchanged" (Same-Settings $after $before) @{ before = $before; after = $after }
 }
 
+# v0.3.3 field report: on a real install the tray never appeared for a normal user and left no
+# log, and double-clicking ClaudeGuard.exe started a second backend next to the service.
+# The runner itself is elevated, so these run as a fresh standard account (Users only).
+# Runs ClaudeGuard.exe with a time limit (a backend started by mistake would never exit):
+# returns exit code (-1 if it had to be killed) and the output.
+function Run-Bounded([string]$exe, [string[]]$arguments, $cred, [string]$dir) {
+    $out = Join-Path $dir ("run-" + [guid]::NewGuid().ToString("N") + ".txt")
+    $err = "$out.err"
+    $params = @{ FilePath = $exe; PassThru = $true; WorkingDirectory = (Split-Path $exe); RedirectStandardOutput = $out; RedirectStandardError = $err; WindowStyle = "Hidden" }
+    if ($arguments) { $params.ArgumentList = $arguments }
+    if ($cred) { $params.Credential = $cred; $params.LoadUserProfile = $true }
+    $p = Start-Process @params
+    $done = Wait-Until { $p.HasExited } 30
+    if ($done -lt 0) { $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
+    $text = ((Get-Content $out -Raw -ErrorAction SilentlyContinue) + (Get-Content $err -Raw -ErrorAction SilentlyContinue))
+    return [pscustomobject]@{ exit = $(if ($done -ge 0) { $p.ExitCode } else { -1 }); out = $text }
+}
+
+function Check-NormalUser {
+    $user = "cg_trayuser"
+    $password = "Tu" + (-join ((48..57) + (65..90) + (97..122) | Get-Random -Count 10 | ForEach-Object { [char]$_ })) + "!"
+    net user $user /delete 2>$null | Out-Null
+    net user $user $password /add | Out-Null
+    $script:trayUser = $user
+    $cred = [pscredential]::new("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $password -AsPlainText -Force))
+    $trayExe = Join-Path $AppDir "ClaudeGuard.Tray.exe"
+    $guardExe = Join-Path $AppDir "ClaudeGuard.exe"
+    $shared = Join-Path $Work "normal-user"
+    New-Item -ItemType Directory -Path $shared -Force | Out-Null
+    icacls $shared /grant "${user}:(OI)(CI)M" | Out-Null
+    $svcPid = (Service-Info).pid
+
+    # 1. First start, as from the Start menu or the installer's last page (no --background).
+    $first = Start-Process $trayExe -Credential $cred -LoadUserProfile -PassThru -WorkingDirectory $AppDir
+    $profileDir = $null
+    $log = $null
+    $ready = Wait-Until {
+        $script:profileDir = (Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\$user" } | Select-Object -First 1).LocalPath
+        if (-not $script:profileDir) { return $false }
+        $script:log = Get-ChildItem (Join-Path $script:profileDir "AppData\Local\ClaudeGuard\logs") -Filter "tray-*.log" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $script:log -and ((Get-Content $script:log.FullName -Raw -ErrorAction SilentlyContinue) -match "Tray icon initialized")
+    } 60
+    $profileDir = $script:profileDir
+    $log = $script:log
+    $logText = if ($log) { Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue } else { "" }
+    $errorFile = if ($profileDir) { Join-Path $profileDir "AppData\Local\ClaudeGuard\tray-startup-error.txt" } else { "" }
+    $script:results["normalUser.trayLog"] = $logText
+    Check "normal user: the tray starts, logs to %LOCALAPPDATA% (the service log folder is admin-only) and initializes its icon" ($ready -ge 0) @{ profile = $profileDir; errorFile = (Test-Path $errorFile); exited = $first.HasExited }
+    Start-Sleep -Seconds 5
+    Check "normal user: the tray is still running after start-up" (-not $first.HasExited) @{ exitCode = $(if ($first.HasExited) { $first.ExitCode }) }
+    Check "normal user: opened by hand, it shows its status window" ($logText -match "Startup\(OpenStatus\)") ""
+    Check "normal user: no start-up error recorded" (-not (Test-Path $errorFile)) $(if (Test-Path $errorFile) { Get-Content $errorFile -Raw })
+
+    # 2. Second start: exits at once and the first one shows its window.
+    $second = Start-Process $trayExe -Credential $cred -LoadUserProfile -PassThru -WorkingDirectory $AppDir
+    $gone = Wait-Until { $second.HasExited } 30
+    $shown = Wait-Until { (Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue) -match "SecondStart\(OpenStatus\)" } 15
+    Check "normal user: a second tray start exits (exit 0) and the running tray shows its window" ($gone -ge 0 -and $second.ExitCode -eq 0 -and $shown -ge 0 -and -not $first.HasExited) @{ exited = $gone; exitCode = $(if ($second.HasExited) { $second.ExitCode }); shown = $shown }
+
+    # 3. ClaudeGuard.exe double-clicked by the normal user: no second backend, guidance instead.
+    $r = Run-Bounded $guardExe @() $cred $shared
+    Check "normal user: ClaudeGuard.exe started by hand explains itself and exits (2) without starting a backend" ($r.exit -eq 2 -and $r.out -match "background service") $r
+
+    # 4. The same by an administrator, and --console (the developer backend) against the running service.
+    $r = Run-Bounded $guardExe @() $null $shared
+    Check "admin: ClaudeGuard.exe started by hand exits (2) without starting a backend" ($r.exit -eq 2 -and $r.out -match "background service") $r
+    $r = Run-Bounded $guardExe @("--console") $null $shared
+    Check "admin: a second backend (--console) is refused while the service runs" ($r.exit -eq 1 -and $r.out -match "Another instance") $r
+    $svcLog = Get-ChildItem (Join-Path $env:ProgramData "ClaudeGuard\logs") -Filter "guardian-*.log" | ForEach-Object { Get-Content $_.FullName -Raw }
+    Check "the service is untouched: same process, no permit removed by another instance" ((Service-Info).pid -eq $svcPid -and -not (($svcLog -join "`n") -match "not created by this instance")) @{ pid = (Service-Info).pid; was = $svcPid }
+
+    Get-Process ClaudeGuard.Tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 try {
     Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $Work, $Logs -Force | Out-Null
@@ -98,6 +172,8 @@ try {
     Check "installer: Startup shortcut created" (Test-Path $Shortcut)
     $during = Global-Settings
     Check "installer: global settings unchanged while installed" (Same-Settings $during $before) @{ before = $before; during = $during }
+    Check "installer: the logon shortcut starts the tray quietly (--background)" ((New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut).Arguments -eq "--background")
+    Check-NormalUser
 
     $oldPid = (Service-Info).pid
     Remove-Item $StatusFile -ErrorAction SilentlyContinue   # the upgraded service must write a fresh one
@@ -131,6 +207,10 @@ catch {
 }
 finally {
     Get-Process ClaudeGuard.Tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    if ($script:trayUser) {
+        net user $script:trayUser /delete 2>$null | Out-Null
+        Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\$($script:trayUser)" } | Remove-CimInstance -ErrorAction SilentlyContinue
+    }
     if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
         Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
         if (Test-Path (Join-Path $AppDir "ClaudeGuard.exe")) { & (Join-Path $AppDir "ClaudeGuard.exe") --uninstall-wfp | Out-Null }
