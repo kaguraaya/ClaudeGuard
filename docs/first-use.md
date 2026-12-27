@@ -54,8 +54,15 @@ without ClaudeGuard.
 3. Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
    if you do not have it, then run the installer as administrator. It is not code-signed yet,
    so SmartScreen will warn.
-4. The tray icon appears. The first time, it asks which network form to require (TUN, local
-   proxy or either). If unsure, choose the one you normally use.
+4. **Launch ClaudeGuard now** on the installer's last page is ticked: Finish opens ClaudeGuard's
+   status window. The first time, it asks which network form to require (TUN, local proxy or
+   either). If unsure, choose the one you normally use.
+5. Later, open **"ClaudeGuard" from the Start menu**. The tray icon is in the notification area;
+   on Windows 11 it may be hidden under the **^** arrow (drag it onto the taskbar to keep it
+   visible). **Do not double-click `ClaudeGuard.exe`** in the install folder: it is the background
+   service; started by hand it only explains this and opens the tray.
+6. If the tray cannot start, it says so and writes the reason to
+   `%LOCALAPPDATA%\ClaudeGuard\tray-startup-error.txt`: send that file.
 
 ## 1. Observe (choose 8 hours, protection off)
 

@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - ClaudeGuard 0.3.3-beta (fixes from the first real install)
+## [0.3.3-beta] - 2026-12-27
 
 Fixes only, no new features. Found in the first real install of 0.3.2-beta (Windows
 10.0.26300, v2rayN with sing-box TUN).
@@ -40,6 +40,11 @@ Fixes only, no new features. Found in the first real install of 0.3.2-beta (Wind
   - "Launch ClaudeGuard now" is ticked by default and runs as the signed-in user.
   - Setup warns before installing when the .NET 10 Desktop Runtime (needed by the tray, not by
     the service) is missing.
+- **State folder permissions.**
+  - Installing again, or upgrading, now resets the permissions of `%ProgramData%\ClaudeGuard`
+    to SYSTEM + Administrators only.
+  - Before, an entry added later stayed. Explorer's "Continue" button adds one: it gives the
+    signed-in user access, as seen in the field logs.
 - **Log commands in the README** now use the real file names (`guardian-yyyyMMdd.log`).
 
 ## [0.3.2-beta] - 2026-12-26

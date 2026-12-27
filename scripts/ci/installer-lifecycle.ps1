@@ -191,6 +191,10 @@ try {
     Check "installer: the logon shortcut starts the tray quietly (--background)" ((New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut).Arguments -eq "--background")
     Check-NormalUser
 
+    # Explorer's "Continue" button on the state folder adds the user to its ACL (seen in the
+    # field): a reinstall must restore SYSTEM + Administrators only.
+    $stateDir = Join-Path $env:ProgramData "ClaudeGuard"
+    icacls $stateDir /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null   # BUILTIN\Users
     $oldPid = (Service-Info).pid
     Remove-Item $StatusFile -ErrorAction SilentlyContinue   # the upgraded service must write a fresh one
     $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$(Join-Path $Logs 'setup-upgrade.log')`"" -Wait -PassThru
@@ -198,6 +202,9 @@ try {
     Check-Installed "upgrade"
     Check "upgrade: old service process has exited" (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) $oldPid
     Check "upgrade: service process replaced" ((Service-Info).pid -ne $oldPid) @{ old = $oldPid; new = (Service-Info).pid }
+    $acl = (Get-Acl $stateDir).Access + (Get-Acl (Join-Path $stateDir "logs")).Access
+    $others = @($acl | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin "S-1-5-18", "S-1-5-32-544" })
+    Check "upgrade: the state folder is back to SYSTEM + Administrators only (an added Users entry is removed)" ($others.Count -eq 0) @($others | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights)" })
     Check "upgrade: exactly one ClaudeGuard service" (@(Get-CimInstance Win32_Service | Where-Object { $_.Name -like "ClaudeGuard*" }).Count -eq 1)
 
     $uninstaller = Join-Path $AppDir "unins000.exe"
