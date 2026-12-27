@@ -120,9 +120,10 @@ New-Item -ItemType Directory -Path (Join-Path $StateDir "logs") -Force | Out-Nul
 
 Write-Host "Locking down ACLs on '$StateDir' (Administrators + SYSTEM only)..." -ForegroundColor Cyan
 icacls $StateDir /reset /t /c /q | Out-Null   # drop any entry added later (e.g. Explorer's "Continue")
-icacls $StateDir /inheritance:r | Out-Null
+# Grant first, then remove inheritance: SYSTEM and Administrators never lose access.
 icacls $StateDir /grant "*S-1-5-18:(OI)(CI)F" | Out-Null          # NT AUTHORITY\SYSTEM
 icacls $StateDir /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null      # BUILTIN\Administrators
+icacls $StateDir /inheritance:r | Out-Null
 
 # --- Register the service ---
 Write-Host "Registering Windows Service '$ServiceName'..." -ForegroundColor Cyan

@@ -163,19 +163,21 @@ begin
     end;
     Exec(ExpandConstant('{sys}\sc.exe'), 'delete {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1000);
-  end;
 
-  if CurStep = ssPostInstall then
-  begin
     // Create + lock down the ProgramData state directory exactly as install.ps1 does
     // (DNS/IPv6/firewall backups and known-path caches should not be world-writable).
+    // Done here, while no service runs: the [Run] entries that start the new service come
+    // before ssPostInstall, and a service reading its files while the ACL changes can be
+    // denied and stop (seen in CI, v0.3.3).
     StateDir := ExpandConstant('{commonappdata}\ClaudeGuard');
     ForceDirectories(StateDir + '\logs');
     // /reset first: an extra entry added later (Explorer's "Continue" button grants the
     // signed-in user access) would otherwise survive a reinstall (v0.3.3 field report).
+    // Grant before removing inheritance, so SYSTEM and Administrators never lose access.
     Exec(ExpandConstant('{sys}\icacls.exe'), '"' + StateDir + '" /reset /t /c /q', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec(ExpandConstant('{sys}\icacls.exe'), '"' + StateDir + '" /inheritance:r', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec(ExpandConstant('{sys}\icacls.exe'), '"' + StateDir + '" /grant *S-1-5-18:(OI)(CI)F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec(ExpandConstant('{sys}\icacls.exe'), '"' + StateDir + '" /grant *S-1-5-32-544:(OI)(CI)F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\icacls.exe'), '"' + StateDir + '" /inheritance:r', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
+
 end;

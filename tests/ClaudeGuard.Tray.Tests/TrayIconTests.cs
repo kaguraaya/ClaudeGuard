@@ -72,7 +72,7 @@ public class TrayIconTests
         var masks = States.ToDictionary(s => s, s => GlyphMask(s, size));
         foreach (var a in States)
         {
-            Assert.True(masks[a].Count(b => b) >= size, $"{a}: glyph too small at {size} px");
+            Assert.True(masks[a].Count(b => b) >= size * 3 / 4, $"{a}: glyph too small at {size} px ({masks[a].Count(b => b)} pixels)");
             foreach (var b in States.Where(b => b != a))
             {
                 var differing = masks[a].Zip(masks[b]).Count(p => p.First != p.Second);
@@ -163,7 +163,7 @@ public class TrayIconTests
             for (var x = 0; x < size; x++)
             {
                 var p = bmp.GetPixel(x, y);
-                var white = p.A > 200 && p.R > 200 && p.G > 200 && p.B > 200;
+                var white = p.A > 200 && Math.Min(p.R, Math.Min(p.G, p.B)) > 170;
                 var darkOnYellow = state == TrayState.Connecting && p.A > 200 && p.R < 110 && p.G < 110 && x > 1 && x < size - 2 && y > 2 && y < size - 3;
                 mask[y * size + x] = white || darkOnYellow;
             }

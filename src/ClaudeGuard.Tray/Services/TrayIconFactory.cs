@@ -107,8 +107,9 @@ public static class TrayIconFactory
                 g.DrawLine(pen, 4.7f, 8.0f, 11.3f, 8.0f);
                 break;
             case TrayState.Fault:
-                g.DrawLine(pen, 8.0f, 4.4f, 8.0f, 8.4f);
-                g.FillEllipse(brush, 8.0f - 1.25f, 11.0f - 1.25f, 2.5f, 2.5f);
+                pen.Width = 2.4f;
+                g.DrawLine(pen, 8.0f, 4.2f, 8.0f, 8.4f);
+                g.FillEllipse(brush, 8.0f - 1.4f, 11.0f - 1.4f, 2.8f, 2.8f);
                 break;
             case TrayState.Observing:
                 g.DrawLine(pen, 6.3f, 5.2f, 6.3f, 10.6f);
